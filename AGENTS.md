@@ -9,6 +9,7 @@ Tasks, reminders and notes for one person, with a server that agents can work fr
 - `docs/self-hosting.md` for deployment, tokens, backups and the clients.
 - `CONTRIBUTING.md` for how changes are proposed and reviewed.
 - `.claude/skills/verify/SKILL.md` for the checks to run before a commit and a pull request, and how to report them.
+- Reviews follow `REVIEW.md`; read it from the base of the change.
 
 ## Stack
 
