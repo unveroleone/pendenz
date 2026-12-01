@@ -54,7 +54,7 @@ struct NotesView: View {
             if sizeClass == .compact {
                 list
                     .navigationDestination(isPresented: isEditing) {
-                        NoteEditorView(showsTitle: true)
+                        NoteEditorView(showsTitle: true, locksNewNote: showsLocked)
                             #if os(iOS)
                             .navigationBarTitleDisplayMode(.inline)
                             #endif
@@ -68,14 +68,12 @@ struct NotesView: View {
                             .frame(width: min(300, max(220, proxy.size.width * 0.38)))
                         Divider()
                         if isEditing.wrappedValue {
-                            NoteEditorView(showsTitle: false)
+                            NoteEditorView(showsTitle: false, locksNewNote: showsLocked)
                         } else {
                             ContentUnavailableView(
                                 "No note selected",
                                 systemImage: Place.notes.systemImage,
-                                // A new note is written in Notes.
-                                description: Text(showsLocked ? "Choose a note." :
-                                    "Choose a note, or write a new one."),
+                                description: Text("Choose a note, or write a new one."),
                             )
                             .frame(maxWidth: .infinity)
                         }
@@ -85,11 +83,9 @@ struct NotesView: View {
         }
         .navigationTitle(showsLocked ? "Locked Notes" : "Notes")
         .toolbar {
-            // A new note is not locked, so it is written in Notes.
-            if !showsLocked {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("New Note", systemImage: "square.and.pencil", action: write)
-                }
+            // In Locked Notes the new note is locked from the start.
+            ToolbarItem(placement: .primaryAction) {
+                Button("New Note", systemImage: "square.and.pencil", action: write)
             }
             SyncStatus()
             DetailsEdge()
@@ -193,7 +189,9 @@ struct NotesView: View {
             ContentUnavailableView {
                 Label("No locked notes", systemImage: "lock")
             } description: {
-                Text("A note locked from its menu is kept here.")
+                Text("A note written here, or locked from its menu, is kept here.")
+            } actions: {
+                Button("New Note", action: write)
             }
         } else if store.hasLoaded {
             ContentUnavailableView {
@@ -345,6 +343,9 @@ struct NoteEditorView: View {
     // Over the list on the iPhone the editor names its note in the bar. Next to the list the
     // bar keeps saying "Notes".
     let showsTitle: Bool
+    // True for the editor of Locked Notes: a note written in it is locked from the start. Set
+    // by the list the editor belongs to, so a new note keeps the side it was started on.
+    var locksNewNote = false
 
     @State private var text = ""
     // False while the note that was asked for is not in the store yet, right after launch.
@@ -355,6 +356,8 @@ struct NoteEditorView: View {
     @State private var selection = AttributedTextSelection()
     // The note being edited. Missing for a new note until its first character is typed.
     @State private var currentID: Int?
+    // The new note this editor was given (`Navigation.newNotes`).
+    @State private var newNote = 0
     // Why a note could not be locked, said in an alert.
     @State private var lockFailure: String?
     // What the add menu of the attachments asks for, and what went wrong adding one.
@@ -370,9 +373,10 @@ struct NoteEditorView: View {
     }
 
     // True while the open note is locked and the lock is closed. Its text is then not on
-    // screen, and nothing in the menu may act on it.
+    // screen, and nothing in the menu may act on it. A new note of Locked Notes counts as
+    // locked before its first save too.
     private var isGated: Bool {
-        note?.locked == true && !lock.isOpen
+        (note?.locked ?? locksNewNote) && !lock.isOpen
     }
 
     // The note that attachments go to: one that exists, is not in the trash and whose text is
@@ -405,6 +409,9 @@ struct NoteEditorView: View {
         VStack(alignment: .leading, spacing: 0) {
             if let note {
                 status(note)
+            } else if locksNewNote {
+                // A new note in Locked Notes says so before its first character.
+                statusRow { Label("Locked", systemImage: "lock.open") }
             }
             if isGated {
                 lockedPlaceholder
@@ -459,6 +466,7 @@ struct NoteEditorView: View {
         .onChange(of: navigation.isWritingNote, initial: true) { _, isWriting in
             if isWriting { isFocused = true }
         }
+        .onChange(of: navigation.newNotes, initial: true) { _, count in newNote = count }
         .onChange(of: text, initial: true) {
             // Set from outside the editor: another note, the first sync, another device. The
             // selection belonged to the text that was there.
@@ -545,18 +553,23 @@ struct NoteEditorView: View {
     private func status(_ note: Note) -> some View {
         let project = store.projectName(note.projectId)
         if note.locked || note.hiddenFromAgents || project != nil {
-            // Side by side, or one under the other where the text column is narrow.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { statusLabels(note, project) }
-                VStack(alignment: .leading, spacing: 4) { statusLabels(note, project) }
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
+            statusRow { statusLabels(note, project) }
         }
+    }
+
+    // Side by side, or one under the other where the text column is narrow.
+    private func statusRow(@ViewBuilder _ labels: () -> some View) -> some View {
+        let labels = labels()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { labels }
+            VStack(alignment: .leading, spacing: 4) { labels }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 
     @ViewBuilder
@@ -722,10 +735,14 @@ struct NoteEditorView: View {
     }
 
     // A new note exists from its first character on, so it is in the list while it is written.
+    // One started in Locked Notes is locked by the create itself. A first character that arrives
+    // after the window has moved on still keeps its note, but leaves the window where it is.
     private func createIfNeeded() {
         guard currentID == nil, isLoaded, !isBlank else { return }
-        let id = store.addNote(NewNote(body: text.cut(to: Note.bodyLimit)))
+        let id = store.addNote(NewNote(body: text.cut(to: Note.bodyLimit), locked: locksNewNote))
         currentID = id
+        guard navigation.isWritingNote, navigation.newNotes == newNote,
+              navigation.isInLockedNotes == locksNewNote else { return }
         navigation.noteID = id
         navigation.isWritingNote = false
     }

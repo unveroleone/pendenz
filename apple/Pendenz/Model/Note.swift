@@ -82,6 +82,40 @@ nonisolated struct NewNote: Equatable, Sendable, Codable {
     var projectId: String?
     var pinned = false
     var hiddenFromAgents = false
+    // A note written in Locked Notes is locked by the create itself, so it is never shown,
+    // indexed or sent as an open note.
+    var locked = false
+}
+
+// Written by hand for one reason: a create that waits in the outbox on disk from a build
+// before `locked` has no such key, and it has to read as a note without a lock. A note
+// without a lock is also sent without the key, as before, so such a create sends the same
+// body on its retry and the server knows it by its idempotency key. In an extension, so the
+// memberwise initialiser stays.
+nonisolated extension NewNote {
+    private enum CodingKeys: String, CodingKey {
+        case body, projectId, pinned, hiddenFromAgents, locked
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(body, forKey: .body)
+        try container.encodeIfPresent(projectId, forKey: .projectId)
+        try container.encode(pinned, forKey: .pinned)
+        try container.encode(hiddenFromAgents, forKey: .hiddenFromAgents)
+        if locked { try container.encode(true, forKey: .locked) }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            body: container.decode(String.self, forKey: .body),
+            projectId: container.decodeIfPresent(String.self, forKey: .projectId),
+            pinned: container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false,
+            hiddenFromAgents: container.decodeIfPresent(Bool.self, forKey: .hiddenFromAgents) ?? false,
+            locked: container.decodeIfPresent(Bool.self, forKey: .locked) ?? false,
+        )
+    }
 }
 
 extension Note {
@@ -89,7 +123,8 @@ extension Note {
     nonisolated init(local new: NewNote, id: Int, updatedAt: String) {
         self.init(
             id: id, body: new.body, projectId: new.projectId, pinned: new.pinned,
-            hiddenFromAgents: new.hiddenFromAgents, trashed: false, version: 0, seq: 0, updatedAt: updatedAt,
+            hiddenFromAgents: new.hiddenFromAgents, locked: new.locked, trashed: false, version: 0, seq: 0,
+            updatedAt: updatedAt,
         )
     }
 }
