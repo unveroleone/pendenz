@@ -371,9 +371,10 @@ struct NoteEditorView: View {
     }
 
     // True while the open note is locked and the lock is closed. Its text is then not on
-    // screen, and nothing in the menu may act on it.
+    // screen, and nothing in the menu may act on it. A new note of Locked Notes counts as
+    // locked before its first save too.
     private var isGated: Bool {
-        note?.locked == true && !lock.isOpen
+        (note?.locked ?? locksNewNote) && !lock.isOpen
     }
 
     // The note that attachments go to: one that exists, is not in the trash and whose text is
@@ -732,9 +733,11 @@ struct NoteEditorView: View {
 
     // A new note exists from its first character on, so it is in the list while it is written.
     // One started in Locked Notes is locked by the create itself, and is not created once the
-    // lock has closed: its text is then no longer on screen.
+    // lock has closed: its text is then no longer on screen. Only the new note the window still
+    // has open is created, not one whose editor is on its way out.
     private func createIfNeeded() {
-        guard currentID == nil, isLoaded, !isBlank, !locksNewNote || lock.isOpen else { return }
+        guard currentID == nil, isLoaded, !isBlank, navigation.isWritingNote,
+              navigation.isInLockedNotes == locksNewNote, !locksNewNote || lock.isOpen else { return }
         let id = store.addNote(NewNote(body: text.cut(to: Note.bodyLimit), locked: locksNewNote))
         currentID = id
         navigation.noteID = id
