@@ -356,6 +356,8 @@ struct NoteEditorView: View {
     @State private var selection = AttributedTextSelection()
     // The note being edited. Missing for a new note until its first character is typed.
     @State private var currentID: Int?
+    // The new note this editor was given (`Navigation.newNotes`).
+    @State private var newNote = 0
     // Why a note could not be locked, said in an alert.
     @State private var lockFailure: String?
     // What the add menu of the attachments asks for, and what went wrong adding one.
@@ -464,6 +466,7 @@ struct NoteEditorView: View {
         .onChange(of: navigation.isWritingNote, initial: true) { _, isWriting in
             if isWriting { isFocused = true }
         }
+        .onChange(of: navigation.newNotes, initial: true) { _, count in newNote = count }
         .onChange(of: text, initial: true) {
             // Set from outside the editor: another note, the first sync, another device. The
             // selection belonged to the text that was there.
@@ -732,14 +735,14 @@ struct NoteEditorView: View {
     }
 
     // A new note exists from its first character on, so it is in the list while it is written.
-    // One started in Locked Notes is locked by the create itself, and is not created once the
-    // lock has closed: its text is then no longer on screen. Only the new note the window still
-    // has open is created, not one whose editor is on its way out.
+    // One started in Locked Notes is locked by the create itself. A first character that arrives
+    // after the window has moved on still keeps its note, but leaves the window where it is.
     private func createIfNeeded() {
-        guard currentID == nil, isLoaded, !isBlank, navigation.isWritingNote,
-              navigation.isInLockedNotes == locksNewNote, !locksNewNote || lock.isOpen else { return }
+        guard currentID == nil, isLoaded, !isBlank else { return }
         let id = store.addNote(NewNote(body: text.cut(to: Note.bodyLimit), locked: locksNewNote))
         currentID = id
+        guard navigation.isWritingNote, navigation.newNotes == newNote,
+              navigation.isInLockedNotes == locksNewNote else { return }
         navigation.noteID = id
         navigation.isWritingNote = false
     }

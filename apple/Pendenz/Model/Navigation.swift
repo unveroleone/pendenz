@@ -31,6 +31,9 @@ final class Navigation {
     // True while a new, empty note is open. It ends with the note's first character. Written
     // while the window is in Locked Notes, the note is locked from the start.
     var isWritingNote = false
+    // Counts the new notes started. An editor keeps the count of its own, so a first character
+    // that arrives after the window has moved on cannot take the window from a newer one.
+    private(set) var newNotes = 0
     // The project sheet, for a new project or for one that is edited.
     var projectEditor: ProjectEditor?
 
@@ -51,6 +54,7 @@ final class Navigation {
         place = .notes
         noteID = nil
         isWritingNote = true
+        newNotes += 1
     }
 
     // Opens Locked Notes, with the note when one is named. The question comes only while the
