@@ -28,7 +28,8 @@ final class Navigation {
     // The note the last way in asked for, while the question is on screen. A second request
     // in that time takes the same answer.
     @ObservationIgnored private var lockedTarget: Int??
-    // True while a new, empty note is open. It ends with the note's first character.
+    // True while a new, empty note is open. It ends with the note's first character. Written
+    // while the window is in Locked Notes, the note is locked from the start.
     var isWritingNote = false
     // The project sheet, for a new project or for one that is edited.
     var projectEditor: ProjectEditor?
@@ -40,11 +41,14 @@ final class Navigation {
         if itemID == id { itemID = nil }
     }
 
-    // Opens Notes with a new note, whatever was open there.
+    // Opens Notes with a new note, whatever was open there. In Locked Notes, while the lock is
+    // open, the window stays there and the new note is written there, locked.
     func writeNote() {
-        lockedEntry += 1
+        if !isInLockedNotes || !NoteLock.shared.isOpen {
+            lockedEntry += 1
+            isInLockedNotes = false
+        }
         place = .notes
-        isInLockedNotes = false
         noteID = nil
         isWritingNote = true
     }
@@ -86,9 +90,11 @@ final class Navigation {
         }
     }
 
-    // Back to the other notes, by the back button.
+    // Back to the other notes, by the back button. A new note that was started in there and
+    // has no text yet ends too: in Notes it would be written without the lock.
     func leaveLockedNotes() {
         lockedEntry += 1
+        if isInLockedNotes { isWritingNote = false }
         isInLockedNotes = false
         noteID = nil
     }
@@ -97,6 +103,8 @@ final class Navigation {
     // change, before it lets go of the note.
     func lockClosed(in store: Store) {
         lockedEntry += 1
+        // A new note started in Locked Notes without text yet, as in `leaveLockedNotes`.
+        if isInLockedNotes { isWritingNote = false }
         isInLockedNotes = false
         if let id = noteID, store.note(id)?.locked == true { noteID = nil }
     }
