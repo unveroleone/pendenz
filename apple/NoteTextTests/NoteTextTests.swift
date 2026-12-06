@@ -193,6 +193,24 @@ enum NoteTextTests {
         let start = Date()
         _ = NoteMarkdown.lines(of: long)
         check(Date().timeIntervalSince(start) < 2, true, "a 100,000 character line in under two seconds")
+        // Many openers that nothing closes, then many closers of another kind.
+        let runs = (String(repeating: "*a ", count: 30000) + String(repeating: "b_ ", count: 30000)) as NSString
+        let runsStart = Date()
+        _ = NoteMarkdown.lines(of: runs)
+        check(Date().timeIntervalSince(runsStart) < 0.2, true, "unmatched runs stay linear")
+        // Which lines open and close a block, whatever else changes.
+        let fenced = NoteMarkdown.fenceSignature(in: "```swift\na\n```\n- [ ] b" as NSString)
+        check(fenced, [true, true], "a block that opens and closes")
+        check(
+            NoteMarkdown.fenceSignature(in: "~~~swift\na\n```\n- [ ] b" as NSString) == fenced,
+            false,
+            "~~~ is not closed by ```: the blocks changed",
+        )
+        check(
+            NoteMarkdown.fenceSignature(in: "```swift\nab\n```\n- [ ] bc" as NSString),
+            fenced,
+            "typing between fences keeps them",
+        )
     }
 
     static func writesPlainText() {
@@ -223,6 +241,9 @@ enum NoteTextTests {
         check(newline("  - |"), "- |", "an empty nested row moves out first")
         check(newline("plain|"), nil, "plain text is left to the text view")
         check(newline("- [ ] milk|\n- [ ] eggs"), "- [ ] milk\n- [ ] |\n- [ ] eggs", "in the middle of a list")
+        check(newline("```\n- a|\n```"), nil, "a list in a code block is code")
+        check(newline("~~~\n- a|"), nil, "also when the block is never closed")
+        check(newline("```\nx\n```\n- a|"), "```\nx\n```\n- a\n- |", "after the block a list again")
     }
 
     static func removesMarks() {
@@ -232,6 +253,7 @@ enum NoteTextTests {
         check(edit("> |a", NoteEditing.deleteBackward), "|a", "the quote mark goes")
         check(edit("- [ ] m|ilk", NoteEditing.deleteBackward), nil, "inside the text Backspace is the text view's")
         check(edit("1. |a", NoteEditing.deleteBackward), nil, "a number is text")
+        check(edit("```\n[ ] |a", NoteEditing.deleteBackward), nil, "in a code block a box is text")
     }
 
     static func togglesBoxes() {
@@ -258,9 +280,16 @@ enum NoteTextTests {
         let numbered = "1. [ ] a" as NSString
         check(NoteEditing.caret(4, in: numbered, previous: 3), 7, "a numbered box")
         check(NoteEditing.caret(4, in: numbered, previous: 7), 3, "back before the box, after the number")
+        let crlf = "Title\r\n- item" as NSString
+        check(NoteEditing.caret(7, in: crlf, previous: 9), 5, "back in front of a \\r\\n, not between")
     }
 
     static func appliesFormats() {
+        check(
+            format(.bullets, "[a\r\nb]"),
+            "[- a\r\n- b]",
+            "the lines keep their \\r\\n",
+        )
         check(format(.checklist, "|milk"), "- [ ] |milk", "a line gets a box")
         check(format(.checklist, "- [ ] |milk"), "|milk", "and loses it")
         check(format(.checklist, "- |milk"), "- [ ] |milk", "a bullet keeps its mark")

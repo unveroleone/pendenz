@@ -112,12 +112,45 @@ nonisolated enum NoteMarkdown {
         return parse(text, NSRange(location: start, length: lineEnd(in: text, from: start) - start), state: &state)
     }
 
-    // The line around `offset` with nothing but its own text: enough for what Return,
-    // Backspace and the format commands need, which do not depend on the lines before.
+    // The line around `offset` with nothing but its own text, for the boxes that the style has
+    // already found, where the lines before do not matter.
     static func plainLine(at offset: Int, in text: NSString) -> Line {
         let start = lineStart(in: text, at: offset)
         var state = State(fence: nil, hasTitle: true)
         return parse(text, NSRange(location: start, length: lineEnd(in: text, from: start) - start), state: &state)
+    }
+
+    // The line around `offset` as Return, Backspace, Tab and the format commands see it: inside
+    // a code block it is code, and the title counts as any other line.
+    static func editingLine(at offset: Int, in text: NSString) -> Line {
+        let start = lineStart(in: text, at: offset)
+        var state = State(fence: fence(before: start, in: text), hasTitle: true)
+        return parse(text, NSRange(location: start, length: lineEnd(in: text, from: start) - start), state: &state)
+    }
+
+    // The code block open at the start of the line that begins at `offset`. Only lines that
+    // start with ``` or ~~~ can open or close one, so only those are read.
+    static func fence(before offset: Int, in text: NSString) -> (mark: unichar, count: Int)? {
+        var state = State(fence: nil, hasTitle: true)
+        var start = 0
+        while start < offset {
+            let end = lineEnd(in: text, from: start)
+            if isFenceCandidate(text, from: start, to: end) {
+                _ = parse(text, NSRange(location: start, length: end - start), state: &state, inline: false)
+            }
+            start = nextLineStart(in: text, after: end)
+        }
+        return state.fence
+    }
+
+    private static func isFenceCandidate(_ text: NSString, from start: Int, to end: Int) -> Bool {
+        var index = start
+        while index < end, index - start < 4, text.character(at: index) == space || text.character(at: index) == tab {
+            index += 1
+        }
+        guard index + 3 <= end else { return false }
+        let mark = text.character(at: index)
+        return (mark == backtick || mark == tilde) && run(of: mark, in: text, at: index, end: end) >= 3
     }
 
     // The start of the line that holds `offset`. Only `\n` and `\r` end a line, as in
@@ -426,6 +459,8 @@ nonisolated enum NoteMarkdown {
         return spans.sorted { $0.range.location < $1.range.location }
     }
 
+    static let maxOpenerSearch = 64
+
     // Pairs the runs of `*`, `_` and `~~`, nearest first, as markdown does in the common cases.
     private static func emphasis(_ delimiters: inout [Delimiter], marks: inout [NSRange]) -> [Span] {
         var spans: [Span] = []
@@ -433,7 +468,9 @@ nonisolated enum NoteMarkdown {
         for closer in delimiters.indices {
             if delimiters[closer].canClose {
                 var search = openers.count - 1
-                while search >= 0, delimiters[closer].left > 0 {
+                // A closer looks back this far at most, so a line of unmatched runs stays linear.
+                let bottom = max(0, openers.count - maxOpenerSearch)
+                while search >= bottom, delimiters[closer].left > 0 {
                     let opener = openers[search]
                     guard delimiters[opener].mark == delimiters[closer].mark, delimiters[opener].left > 0 else {
                         search -= 1
@@ -545,22 +582,23 @@ nonisolated enum NoteMarkdown {
 
     // How many lines could open or close a code block. The editor reads the whole text again
     // when this changes, since such a line changes how every line after it reads.
-    static func fenceCount(in text: NSString) -> Int {
-        var count = 0
+    // Which lines open or close a code block, in order: for each line that starts with ``` or
+    // ~~~, whether it does. Two texts with the same answer have the same blocks, whatever was
+    // typed between them, so an edit that changes it has to style every line again.
+    static func fenceSignature(in text: NSString) -> [Bool] {
+        var state = State(fence: nil, hasTitle: true)
+        var signature: [Bool] = []
         var start = 0
         while start <= text.length {
             let end = lineEnd(in: text, from: start)
-            var index = start
-            while index < end, index - start < 4, text.character(at: index) == space {
-                index += 1
-            }
-            if index + 3 <= end {
-                let mark = text.character(at: index)
-                if mark == backtick || mark == tilde, run(of: mark, in: text, at: index, end: end) >= 3 { count += 1 }
+            if isFenceCandidate(text, from: start, to: end) {
+                let before = state.fence != nil
+                _ = parse(text, NSRange(location: start, length: end - start), state: &state, inline: false)
+                signature.append(before != (state.fence != nil))
             }
             start = nextLineStart(in: text, after: end)
         }
-        return count
+        return signature
     }
 
     // A whole text as the editor shows it, line by line, without its marks.

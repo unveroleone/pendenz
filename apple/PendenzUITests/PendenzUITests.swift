@@ -241,23 +241,27 @@ final class PendenzUITests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 10), "The rows have boxes.")
         XCTAssertEqual(done.value as? String, "Checked")
         XCTAssertEqual(open.value as? String, "Unchecked")
+        // Past the pause after which the editor saves, and a sync.
+        Thread.sleep(forTimeInterval: 4)
         XCTAssertEqual(try self.note(id, on: server).version, seeded.version, "Opening the note wrote nothing.")
 
         open.tap()
         XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "A tick does not bring up the keyboard.")
         let ticked = seeded.body.replacingOccurrences(of: "- [ ] Pack", with: "- [x] Pack")
-        var body = seeded.body
+        var stored = seeded
         let deadline = Date.now.addingTimeInterval(15)
-        while body != ticked, Date.now < deadline {
-            body = try self.note(id, on: server).body
-            if body != ticked { Thread.sleep(forTimeInterval: 0.5) }
+        while stored.body != ticked, Date.now < deadline {
+            stored = try self.note(id, on: server)
+            if stored.body != ticked { Thread.sleep(forTimeInterval: 0.5) }
         }
-        XCTAssertEqual(body, ticked, "The server has the box ticked and the rest as it was.")
+        XCTAssertEqual(stored.body, ticked, "The server has the box ticked and the rest as it was.")
+        XCTAssertEqual(stored.version, seeded.version + 1, "The tick is one write.")
         XCTAssertEqual(open.value as? String, "Checked")
 
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(note.waitForExistence(timeout: 5))
-        XCTAssertEqual(try self.note(id, on: server).body, ticked, "Closing the note wrote nothing more.")
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertEqual(try self.note(id, on: server).version, stored.version, "Closing the note wrote nothing more.")
     }
 
     private func note(_ id: String, on server: String) throws -> (body: String, version: Int) {

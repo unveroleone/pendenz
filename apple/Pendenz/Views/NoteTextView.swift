@@ -61,7 +61,9 @@ final class NoteTextCoordinator: NSObject {
     private var previousCaret = 0
     // What changed since the text was last styled, in the text as it is now.
     private var pending: NSRange?
-    private var fenceCount = 0
+    private var fences: [Bool] = []
+    // Counts the texts loaded from outside. A box drawn for one of them does nothing in another.
+    private(set) var generation = 0
     // True while the coordinator changes the text view itself: its callbacks are not news.
     private var isUpdating = false
     // True while an edit made here goes into the text view, which asks its delegate about it.
@@ -104,6 +106,7 @@ final class NoteTextCoordinator: NSObject {
         storage.endEditing()
         known = text
         pending = nil
+        generation += 1
         textView.undoManager?.removeAllActions()
         let length = (text as NSString).length
         textView.selection = keepingSelection
@@ -112,6 +115,9 @@ final class NoteTextCoordinator: NSObject {
         previousCaret = textView.selection.location
         restyle(nil)
         textView.setNeedsRowLayout()
+        // The selection is gone with the old text, without a callback: so is what Turn
+        // Selection into Item would take. Not within SwiftUI's update.
+        Task { @MainActor [weak self] in self?.publishSelection() }
     }
 
     // MARK: Changes
@@ -135,10 +141,14 @@ final class NoteTextCoordinator: NSObject {
         let current = storage.string
         // While a character is composed (a dead key, a Japanese input) its line keeps its look:
         // changing the attributes under it would end the composition.
-        if !textView.isComposing {
-            restyle(pending)
-            pending = nil
+        // Nor is the text handed on before the composition ends: a pause could save a
+        // character that was never chosen. The end of the composition is a change too.
+        if textView.isComposing {
+            textView.setNeedsRowLayout()
+            return
         }
+        restyle(pending)
+        pending = nil
         if current != known {
             known = current
             parent.text = current
@@ -149,6 +159,8 @@ final class NoteTextCoordinator: NSObject {
 
     func selectionChanged() {
         guard let textView, !isUpdating, !textView.isComposing else { return }
+        // A composition that ended without a change of its own.
+        if storage?.string != known { textChanged() }
         var selection = textView.selection
         if selection.length == 0, let storage {
             let caret = NoteEditing.caret(selection.location, in: storage.string as NSString, previous: previousCaret)
@@ -162,13 +174,31 @@ final class NoteTextCoordinator: NSObject {
         previousCaret = selection.location
         updateActiveLines()
         updateTyping()
-        let picked = selection.length > 0 ? storage.map { ($0.string as NSString).substring(with: selection) } : nil
-        let trimmed = picked?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selected = trimmed?.isEmpty == false ? picked : nil
+        publishSelection()
+    }
+
+    // The editor goes away (a lock that closes): its selection with it.
+    func clearSelection() {
+        let selectedText = parent.$selectedText
+        Task { @MainActor in
+            if selectedText.wrappedValue != nil { selectedText.wrappedValue = nil }
+        }
+    }
+
+    // What Turn Selection into Item takes: the selected text, or nothing.
+    private func publishSelection() {
+        var selected: String?
+        if let textView, let storage, textView.selection.length > 0,
+           textView.selection.upperBound <= storage.length
+        {
+            let picked = (storage.string as NSString).substring(with: textView.selection)
+            if !picked.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { selected = picked }
+        }
         if parent.selectedText != selected { parent.selectedText = selected }
     }
 
     func editingChanged(_ isEditing: Bool) {
+        if let textView, !textView.isComposing, storage?.string != known { textChanged() }
         parent.controller.isEditing = isEditing
         if parent.isFocused != isEditing { parent.isFocused = isEditing }
         updateActiveLines()
@@ -210,9 +240,9 @@ final class NoteTextCoordinator: NSObject {
     func restyle(_ range: NSRange?, alone: Bool = false) {
         guard let storage, let style else { return }
         let text = storage.string as NSString
-        let fences = NoteMarkdown.fenceCount(in: text)
+        let fences = NoteMarkdown.fenceSignature(in: text)
         var lines: [NoteMarkdown.Line] = []
-        if let range, alone || fences == fenceCount {
+        if let range, alone || fences == self.fences {
             var start = NoteMarkdown.lineStart(in: text, at: min(range.location, text.length))
             var state = NoteMarkdown.state(before: start, in: text)
             // A change at or before the title also styles the lines up to the second one with
@@ -232,7 +262,7 @@ final class NoteTextCoordinator: NSObject {
         } else {
             lines = NoteMarkdown.lines(of: text)
         }
-        fenceCount = fences
+        self.fences = fences
         let wasUpdating = isUpdating
         isUpdating = true
         storage.beginEditing()
@@ -285,16 +315,18 @@ final class NoteTextCoordinator: NSObject {
     }
 
     func perform(_ format: NoteFormat) {
-        guard let textView, let storage, parent.isEditable else { return }
+        guard let textView, let storage, parent.isEditable, !textView.isComposing else { return }
         if !textView.isEditingText { textView.focus(true) }
         let text = storage.string as NSString
         if let edit = NoteEditing.apply(format, to: text, selection: textView.selection) { apply(edit) }
     }
 
-    // A tap on a box. `line` is the text of its row when the box was drawn: a tap meant for a
-    // row that changed since does nothing.
-    func toggle(box: NSRange, line: String) {
-        guard let storage, parent.isEditable else { return }
+    // A tap on a box. `line` is the text of its row when the box was drawn, `generation` the
+    // text it was drawn for: a tap meant for a row that changed since, or for another note,
+    // does nothing.
+    func toggle(box: NSRange, line: String, generation: Int) {
+        guard let storage, let textView, parent.isEditable, !textView.isComposing,
+              generation == self.generation else { return }
         let text = storage.string as NSString
         guard box.upperBound <= text.length else { return }
         let start = NoteMarkdown.lineStart(in: text, at: box.location)
@@ -302,10 +334,12 @@ final class NoteTextCoordinator: NSObject {
             location: start,
             length: NoteMarkdown.lineEnd(in: text, from: start) - start,
         ))
-        guard current == line, let edit = NoteEditing.toggleBox(in: text, box: box) else { return }
-        let selection = textView?.selection
+        // Unit by unit: `==` on strings would take a composed and a decomposed accent as equal.
+        guard current.utf16.elementsEqual(line.utf16),
+              let edit = NoteEditing.toggleBox(in: text, box: box) else { return }
+        let selection = textView.selection
         apply(edit)
-        if let selection { textView?.selection = selection }
+        textView.selection = selection
     }
 
     // Return, Backspace and Tab, before the text view handles them. True when handled here.
@@ -374,6 +408,7 @@ final class NoteTextCoordinator: NSObject {
             var box = NSRange(location: NSNotFound, length: 0)
             if case let .task(_, _, found) = line.kind { box = found }
             places.append(NoteRowPlace(
+                generation: generation,
                 mark: found.mark,
                 frame: lineFrame,
                 box: box,
@@ -392,6 +427,7 @@ enum NoteKey {
 
 // Where a box or a bullet goes, and what it stands for.
 struct NoteRowPlace {
+    var generation: Int
     var mark: NoteRowMark
     var frame: CGRect
     var box: NSRange
@@ -548,6 +584,7 @@ extension NoteTextCoordinator: UITextViewDelegate, NSTextStorageDelegate {
         }
         rows = [:]
         parent.controller.isEditing = false
+        clearSelection()
         textView?.undoManager?.removeAllActions()
         textView?.coordinator = nil
         textView = nil
@@ -565,9 +602,12 @@ extension NoteTextCoordinator: UITextViewDelegate, NSTextStorageDelegate {
 
     func textView(_: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard let textView else { return true }
+        // Only a key at the selection: a replacement elsewhere (a correction, dictation) is the
+        // text view's own.
+        let atSelection = range == textView.selection
         switch text {
-        case "\n": return !handleKey(.newline)
-        case "\t": return !handleKey(.tab)
+        case "\n" where atSelection: return !handleKey(.newline)
+        case "\t" where atSelection: return !handleKey(.tab)
         case "" where range.length == 1 && textView.selection == NSRange(location: range.upperBound, length: 0):
             return !handleKey(.deleteBackward)
         default: return true
@@ -699,7 +739,7 @@ final class NoteRowView: UIButton {
 
     private func tapped() {
         guard let place, place.box.location != NSNotFound else { return }
-        coordinator?.toggle(box: place.box, line: place.line)
+        coordinator?.toggle(box: place.box, line: place.line, generation: place.generation)
     }
 }
 
@@ -840,6 +880,7 @@ extension NoteTextCoordinator: NSTextViewDelegate, NSTextStorageDelegate {
         }
         rows = [:]
         parent.controller.isEditing = false
+        clearSelection()
         textView?.undoManager?.removeAllActions(withTarget: textView?.textStorage as Any)
         textView?.coordinator = nil
         textView = nil
@@ -963,7 +1004,7 @@ final class NoteRowView: NSButton {
         // The text takes the focus, so Command-Z undoes the click right away. Its selection
         // stays where it was.
         if let textView = coordinator?.textView, !textView.isEditingText { window?.makeFirstResponder(textView) }
-        coordinator?.toggle(box: place.box, line: place.line)
+        coordinator?.toggle(box: place.box, line: place.line, generation: place.generation)
     }
 }
 #endif

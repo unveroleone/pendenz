@@ -33,7 +33,7 @@ nonisolated enum NoteEditing {
     static func newline(in text: NSString, selection: NSRange) -> NoteEdit? {
         guard selection.length == 0 else { return nil }
         let caret = selection.location
-        let line = NoteMarkdown.plainLine(at: caret, in: text)
+        let line = NoteMarkdown.editingLine(at: caret, in: text)
         guard caret >= line.content, let next = continuation(of: line, in: text) else { return nil }
         let rest = text.substring(with: NSRange(location: line.content, length: line.range.upperBound - line.content))
         if isEmptyRow(rest, kind: line.kind), caret == line.range.upperBound {
@@ -53,7 +53,7 @@ nonisolated enum NoteEditing {
     static func deleteBackward(in text: NSString, selection: NSRange) -> NoteEdit? {
         guard selection.length == 0, selection.location > 0 else { return nil }
         let caret = selection.location
-        let line = NoteMarkdown.plainLine(at: caret, in: text)
+        let line = NoteMarkdown.editingLine(at: caret, in: text)
         guard caret == line.content, caret > line.range.location else { return nil }
         let mark: NSRange
         switch line.kind {
@@ -80,7 +80,7 @@ nonisolated enum NoteEditing {
     // tap meant for a text that changed in between does nothing.
     static func toggleBox(in text: NSString, box: NSRange) -> NoteEdit? {
         guard box.upperBound <= text.length else { return nil }
-        let line = NoteMarkdown.plainLine(at: box.location, in: text)
+        let line = NoteMarkdown.editingLine(at: box.location, in: text)
         guard case let .task(checked, _, found) = line.kind, found == box else { return nil }
         let mark = NSRange(location: box.location + 1, length: 1)
         return NoteEdit(range: mark, text: checked ? " " : "x", selection: NSRange(location: NSNotFound, length: 0))
@@ -91,11 +91,16 @@ nonisolated enum NoteEditing {
     // end of the line before.
     static func caret(_ location: Int, in text: NSString, previous: Int) -> Int {
         guard location <= text.length else { return location }
-        let line = NoteMarkdown.plainLine(at: location, in: text)
+        let line = NoteMarkdown.editingLine(at: location, in: text)
         let folded = foldedPrefix(of: line)
         guard folded.length > 0, location >= folded.location, location < folded.upperBound else { return location }
         if location < previous, folded.location > 0 {
-            return folded.location == line.range.location ? folded.location - 1 : folded.location
+            guard folded.location == line.range.location else { return folded.location }
+            // The end of the line before, in front of its `\n` or `\r\n`.
+            var end = folded.location - 1
+            if end > 0, text.character(at: end) == NoteMarkdown.newline,
+               text.character(at: end - 1) == NoteMarkdown.carriageReturn { end -= 1 }
+            return end
         }
         return folded.upperBound
     }
@@ -193,7 +198,18 @@ nonisolated enum NoteEditing {
             return nil
         }
         let range = NSRange(location: first.range.location, length: last.range.upperBound - first.range.location)
-        let joined = replaced.joined(separator: "\n")
+        // The lines keep the line ends they had, `\r\n` included.
+        var joined = ""
+        for (index, line) in replaced.enumerated() {
+            joined += line
+            if index + 1 < lines.count {
+                let gap = NSRange(
+                    location: lines[index].range.upperBound,
+                    length: lines[index + 1].range.location - lines[index].range.upperBound,
+                )
+                joined += text.substring(with: gap)
+            }
+        }
         guard joined != text.substring(with: range) else { return nil }
         // One line keeps the caret where it was in its text; several lines stay selected.
         let selectionAfter: NSRange
@@ -215,7 +231,7 @@ nonisolated enum NoteEditing {
     // away where they already are.
     private static func inline(_ mark: String, to text: NSString, selection: NSRange) -> NoteEdit? {
         let length = (mark as NSString).length
-        let line = NoteMarkdown.plainLine(at: selection.location, in: text)
+        let line = NoteMarkdown.editingLine(at: selection.location, in: text)
         // Only within one line: markdown does not carry these over a line end.
         guard selection.upperBound <= line.range.upperBound else { return nil }
         let chosen = trimmed(selection, in: text)
@@ -307,7 +323,7 @@ nonisolated enum NoteEditing {
         var lines: [NoteMarkdown.Line] = []
         var start = NoteMarkdown.lineStart(in: text, at: selection.location)
         while true {
-            let line = NoteMarkdown.plainLine(at: start, in: text)
+            let line = NoteMarkdown.editingLine(at: start, in: text)
             lines.append(line)
             let next = NoteMarkdown.nextLineStart(in: text, after: line.range.upperBound)
             if next > end || next > text.length { return lines }
