@@ -157,6 +157,14 @@ The notes are for the person who updates: what they will notice and what they ha
 - Every screen that shows text of a note has to ask `NoteLock.shared.isOpen` first for a locked one: Locked Notes lists nothing while it is closed, a row elsewhere (Trash) shows no preview, the search of Notes leaves locked notes out, and the editor shows the placeholder.
 - `NoteLock` closes when the app leaves the front, and ignores that while the system asks for the face or the finger, because its sheet takes the front too. In the Simulator the system may ask for a passcode that a script cannot type; to see the opened state there, add a temporary launch-argument hook that sets `isOpen`, and remove it before committing.
 
+### The note editor
+
+- `NoteTextView` (UITextView and NSTextView on TextKit 2) shows the markdown of a note formatted, while its characters stay exactly the stored text. Formatting is attributes only (`NoteTextStyle`): marks are folded with a clear color and a negative kern, never removed. Never write the text from what is drawn, and never touch `layoutManager`, which drops the view back to TextKit 1.
+- How a line reads is `NoteMarkdown`, what a key or a format command writes is `NoteEditing`, both plain functions over `NSString` in UTF-16 units. Every change the editor makes goes through the text view's own undo path (`replace(_:withText:)` on iOS, `shouldChangeText`, `replaceCharacters` and `didChangeText` on the Mac), so Undo takes it back.
+- The boxes and bullets are views over the folded marks (`NoteRowView`), placed from the layout of the visible text. A box tap changes one character and does not bring up the keyboard.
+- Run `apple/notetext-test.sh` after a change to either file: it compiles them with the tests in `apple/NoteTextTests/` and checks the round trip, the list rules and the formats without a simulator. A form of markdown that agents write and the editor should leave alone gets a check there.
+- The format commands (`NoteFormatControls.swift`) are a bar over the keyboard on the iPhone layout, the toolbar on the sidebar layout, and the Format menu, enabled through `focusedSceneValue(\.noteEditor)` only while a note's text has the keyboard. Shift-Command-T stays Due Today, so Title has no shortcut.
+
 ### Agents
 
 - The Agents screen reads `AgentBoard`, which `Session` makes and ends with the store. It asks `GET /api/agents` directly, like the device list, at launch, on each return to the front and every 30 seconds while the screen is open, and keeps the last answer in `Caches/Agents/` per server. A 401 there ends the pairing; the cache is deleted when a pairing ends.
