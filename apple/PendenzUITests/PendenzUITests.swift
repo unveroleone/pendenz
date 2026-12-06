@@ -224,8 +224,9 @@ final class PendenzUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
     }
 
-    // A note shows its boxes, opening and closing it changes nothing, and a tick on a box writes
-    // one character without bringing up the keyboard. The table an agent wrote stays as typed.
+    // A note shows its boxes, and a tick on a box writes one character without bringing up the
+    // keyboard: the version has not moved when the boxes show, the tick is the only write the
+    // server has seen when it arrives, and the table an agent wrote stays as typed.
     func testNoteChecklistRoundTrip() throws {
         try XCTSkipIf(isSidebarLayout, "Runs on the iPhone layout.")
         let server = try value("PENDENZ_LOCAL")
@@ -260,7 +261,7 @@ final class PendenzUITests: XCTestCase {
 
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(note.waitForExistence(timeout: 5))
-        XCTAssertEqual(try self.note(id, on: server).body, ticked, "Closing the note kept the text.")
+        XCTAssertEqual(try self.note(id, on: server).body, ticked, "The text is the same after closing.")
     }
 
     private func note(_ id: String, on server: String) throws -> (body: String, version: Int) {

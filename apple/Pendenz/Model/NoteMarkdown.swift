@@ -360,7 +360,7 @@ nonisolated enum NoteMarkdown {
 
     // MARK: The text of a line
 
-    private enum Mark: Hashable {
+    private enum Mark: Hashable, CaseIterable {
         case star, underscore, tilde
     }
 
@@ -484,7 +484,9 @@ nonisolated enum NoteMarkdown {
                     delimiters[closer].left -= used
                     delimiters[closer].start += used
                     // The runs of any kind between the two stay text.
-                    for kind in openers.keys {
+                    // A fixed list, not `openers.keys`: iterating the keys would hold on to the
+                    // stacks and copy each one that is shortened here.
+                    for kind in Mark.allCases {
                         while let last = openers[kind]?.last, last > opener {
                             openers[kind]?.removeLast()
                         }

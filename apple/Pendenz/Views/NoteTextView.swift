@@ -181,13 +181,17 @@ final class NoteTextCoordinator: NSObject {
 
     // The editor goes away (a lock that closes): its selection with it.
     func clearSelection() {
-        guard let mine = published else { return }
+        guard published != nil else { return }
         let selectedText = parent.$selectedText
-        // Only what this editor put there: a new editor may already have its own.
+        let count = Self.publications
+        // Only when no editor has handed on a selection since: a new one may have its own.
         Task { @MainActor in
-            if selectedText.wrappedValue == mine { selectedText.wrappedValue = nil }
+            if Self.publications == count, selectedText.wrappedValue != nil { selectedText.wrappedValue = nil }
         }
     }
+
+    // Counts the selections handed on by every editor.
+    private static var publications = 0
 
     // What Turn Selection into Item takes: the selected text, or nothing.
     private func publishSelection() {
@@ -199,7 +203,10 @@ final class NoteTextCoordinator: NSObject {
             if !picked.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { selected = picked }
         }
         published = selected
-        if parent.selectedText != selected { parent.selectedText = selected }
+        if parent.selectedText != selected {
+            parent.selectedText = selected
+            Self.publications += 1
+        }
     }
 
     func editingChanged(_ isEditing: Bool) {
@@ -698,6 +705,7 @@ final class NoteRowView: UIButton {
         // The row is the one under the finger when it came down: the button can be given
         // another row while it is held, after a sync or another note.
         addAction(UIAction { [weak self] _ in self?.pressed = self?.place }, for: .touchDown)
+        addAction(UIAction { [weak self] _ in self?.pressed = nil }, for: [.touchCancel, .touchUpOutside])
         addAction(UIAction { [weak self] _ in self?.tapped() }, for: .primaryActionTriggered)
     }
 
