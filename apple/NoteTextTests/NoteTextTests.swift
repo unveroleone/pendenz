@@ -138,6 +138,9 @@ enum NoteTextTests {
         check(spans("snake_case_name"), [:], "_ inside a word")
         check(spans("2 * 3 * 4"), [:], "lone stars")
         check(spans("\\*not\\*"), [:], "escaped")
+        let between = String(repeating: "_a ", count: 100)
+        check(spans("*start \(between)end*"), [.italic: "start \(between)end"], "many runs of another kind between")
+        check(spans("**a _b** c_"), [.bold: "a _b"], "runs between a pair stay text")
         check(spans("**é😀**"), [.bold: "é😀"], "UTF-16 ranges")
         check(spans("`**no**`"), [.code: "**no**"], "no bold in code")
         let wiki = spans("see https://en.wikipedia.org/wiki/DC_Animated_Movie_Universe ok")
@@ -243,6 +246,9 @@ enum NoteTextTests {
         check(newline("- [ ] milk|\n- [ ] eggs"), "- [ ] milk\n- [ ] |\n- [ ] eggs", "in the middle of a list")
         check(newline("```\n- a|\n```"), nil, "a list in a code block is code")
         check(newline("~~~\n- a|"), nil, "also when the block is never closed")
+        check(format(.bullets, "```\n[a]\n```"), nil, "no format in a code block")
+        check(format(.bold, "```\n[a]\n```"), nil, "nor inline")
+        check(format(.bullets, "```\nx\n```\n[a\nb]"), "```\nx\n```\n[- a\n- b]", "after the block formats again")
         check(newline("```\nx\n```\n- a|"), "```\nx\n```\n- a\n- |", "after the block a list again")
     }
 

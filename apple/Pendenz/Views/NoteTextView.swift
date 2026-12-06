@@ -64,6 +64,8 @@ final class NoteTextCoordinator: NSObject {
     private var fences: [Bool] = []
     // Counts the texts loaded from outside. A box drawn for one of them does nothing in another.
     private(set) var generation = 0
+    // The selected text this editor last handed to Turn Selection into Item.
+    private var published: String?
     // True while the coordinator changes the text view itself: its callbacks are not news.
     private var isUpdating = false
     // True while an edit made here goes into the text view, which asks its delegate about it.
@@ -179,9 +181,11 @@ final class NoteTextCoordinator: NSObject {
 
     // The editor goes away (a lock that closes): its selection with it.
     func clearSelection() {
+        guard let mine = published else { return }
         let selectedText = parent.$selectedText
+        // Only what this editor put there: a new editor may already have its own.
         Task { @MainActor in
-            if selectedText.wrappedValue != nil { selectedText.wrappedValue = nil }
+            if selectedText.wrappedValue == mine { selectedText.wrappedValue = nil }
         }
     }
 
@@ -194,6 +198,7 @@ final class NoteTextCoordinator: NSObject {
             let picked = (storage.string as NSString).substring(with: textView.selection)
             if !picked.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { selected = picked }
         }
+        published = selected
         if parent.selectedText != selected { parent.selectedText = selected }
     }
 
@@ -685,10 +690,14 @@ final class NoteKeyboardAccessory: UIView {
 final class NoteRowView: UIButton {
     private weak var coordinator: NoteTextCoordinator?
     private var place: NoteRowPlace?
+    private var pressed: NoteRowPlace?
 
     init(coordinator: NoteTextCoordinator) {
         self.coordinator = coordinator
         super.init(frame: .zero)
+        // The row is the one under the finger when it came down: the button can be given
+        // another row while it is held, after a sync or another note.
+        addAction(UIAction { [weak self] _ in self?.pressed = self?.place }, for: .touchDown)
         addAction(UIAction { [weak self] _ in self?.tapped() }, for: .primaryActionTriggered)
     }
 
@@ -738,8 +747,12 @@ final class NoteRowView: UIButton {
     }
 
     private func tapped() {
-        guard let place, place.box.location != NSNotFound else { return }
-        coordinator?.toggle(box: place.box, line: place.line, generation: place.generation)
+        // VoiceOver and the keyboard activate without a touch.
+        let target = pressed ?? place
+        pressed = nil
+        guard let target, target.box.location != NSNotFound,
+              target.generation == place?.generation, target.box == place?.box else { return }
+        coordinator?.toggle(box: target.box, line: target.line, generation: target.generation)
     }
 }
 
@@ -946,6 +959,7 @@ extension NoteTextCoordinator: NSTextViewDelegate, NSTextStorageDelegate {
 final class NoteRowView: NSButton {
     private weak var coordinator: NoteTextCoordinator?
     private var place: NoteRowPlace?
+    private var pressed: NoteRowPlace?
 
     init(coordinator: NoteTextCoordinator) {
         self.coordinator = coordinator
@@ -999,12 +1013,23 @@ final class NoteRowView: NSButton {
         addCursorRect(bounds, cursor: .arrow)
     }
 
+    // The row is the one under the pointer when it went down: the button can be given another
+    // row while the mouse is held, after a sync or another note.
+    override func mouseDown(with event: NSEvent) {
+        pressed = place
+        super.mouseDown(with: event)
+        pressed = nil
+    }
+
     @objc private func tapped() {
-        guard let place, place.box.location != NSNotFound else { return }
+        // VoiceOver and the keyboard activate without a click.
+        let target = pressed ?? place
+        guard let target, let place, target.box.location != NSNotFound,
+              target.generation == place.generation, target.box == place.box else { return }
         // The text takes the focus, so Command-Z undoes the click right away. Its selection
         // stays where it was.
         if let textView = coordinator?.textView, !textView.isEditingText { window?.makeFirstResponder(textView) }
-        coordinator?.toggle(box: place.box, line: place.line, generation: place.generation)
+        coordinator?.toggle(box: target.box, line: target.line, generation: target.generation)
     }
 }
 #endif

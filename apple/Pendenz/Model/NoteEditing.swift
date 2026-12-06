@@ -137,7 +137,7 @@ nonisolated enum NoteEditing {
 
     private static func lineFormat(_ format: NoteFormat, to text: NSString, selection: NSRange) -> NoteEdit? {
         let lines = lines(in: text, around: selection)
-        guard let first = lines.first, let last = lines.last else { return nil }
+        guard let first = lines.first, let last = lines.last, !lines.contains(where: isCode) else { return nil }
         let filled = lines.filter { !isBlankLine($0) }
         let isSingle = lines.count == 1
         var replaced: [String]
@@ -232,8 +232,9 @@ nonisolated enum NoteEditing {
     private static func inline(_ mark: String, to text: NSString, selection: NSRange) -> NoteEdit? {
         let length = (mark as NSString).length
         let line = NoteMarkdown.editingLine(at: selection.location, in: text)
-        // Only within one line: markdown does not carry these over a line end.
-        guard selection.upperBound <= line.range.upperBound else { return nil }
+        // Only within one line: markdown does not carry these over a line end. A code block
+        // shows its marks as typed, so a format there would only add characters.
+        guard selection.upperBound <= line.range.upperBound, !isCode(line) else { return nil }
         let chosen = trimmed(selection, in: text)
         if let span = line.spans.first(where: { span in
             guard matches(span.style, mark) else { return false }
@@ -322,8 +323,11 @@ nonisolated enum NoteEditing {
         }
         var lines: [NoteMarkdown.Line] = []
         var start = NoteMarkdown.lineStart(in: text, at: selection.location)
+        // The lines before are read once, for the first line; each line hands on to the next.
+        var state = NoteMarkdown.State(fence: NoteMarkdown.fence(before: start, in: text), hasTitle: true)
         while true {
-            let line = NoteMarkdown.editingLine(at: start, in: text)
+            let range = NSRange(location: start, length: NoteMarkdown.lineEnd(in: text, from: start) - start)
+            let line = NoteMarkdown.parse(text, range, state: &state)
             lines.append(line)
             let next = NoteMarkdown.nextLineStart(in: text, after: line.range.upperBound)
             if next > end || next > text.length { return lines }
@@ -338,6 +342,13 @@ nonisolated enum NoteEditing {
     // The text of a line after all of its marks at the start.
     private static func body(_ line: NoteMarkdown.Line, in text: NSString) -> String {
         text.substring(with: NSRange(location: line.content, length: line.range.upperBound - line.content))
+    }
+
+    private static func isCode(_ line: NoteMarkdown.Line) -> Bool {
+        switch line.kind {
+        case .code, .fence: true
+        default: false
+        }
     }
 
     private static func isBlankLine(_ line: NoteMarkdown.Line) -> Bool {

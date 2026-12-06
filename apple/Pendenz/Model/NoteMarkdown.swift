@@ -360,7 +360,7 @@ nonisolated enum NoteMarkdown {
 
     // MARK: The text of a line
 
-    private enum Mark: Equatable {
+    private enum Mark: Hashable {
         case star, underscore, tilde
     }
 
@@ -459,24 +459,17 @@ nonisolated enum NoteMarkdown {
         return spans.sorted { $0.range.location < $1.range.location }
     }
 
-    static let maxOpenerSearch = 64
-
     // Pairs the runs of `*`, `_` and `~~`, nearest first, as markdown does in the common cases.
+    // Each kind keeps its own stack of runs that can still open, so a closer finds its opener
+    // at once, however many runs of another kind lie between.
     private static func emphasis(_ delimiters: inout [Delimiter], marks: inout [NSRange]) -> [Span] {
         var spans: [Span] = []
-        var openers: [Int] = []
+        var openers: [Mark: [Int]] = [:]
         for closer in delimiters.indices {
+            let mark = delimiters[closer].mark
             if delimiters[closer].canClose {
-                var search = openers.count - 1
-                // A closer looks back this far at most, so a line of unmatched runs stays linear.
-                let bottom = max(0, openers.count - maxOpenerSearch)
-                while search >= bottom, delimiters[closer].left > 0 {
-                    let opener = openers[search]
-                    guard delimiters[opener].mark == delimiters[closer].mark, delimiters[opener].left > 0 else {
-                        search -= 1
-                        continue
-                    }
-                    let isTilde = delimiters[closer].mark == .tilde
+                while delimiters[closer].left > 0, let opener = openers[mark]?.last {
+                    let isTilde = mark == .tilde
                     let both = min(delimiters[opener].left, delimiters[closer].left)
                     let used = isTilde ? 2 : both >= 3 ? 3 : both >= 2 ? 2 : 1
                     let openStart = delimiters[opener].start + delimiters[opener].left - used
@@ -490,15 +483,16 @@ nonisolated enum NoteMarkdown {
                     delimiters[opener].left -= used
                     delimiters[closer].left -= used
                     delimiters[closer].start += used
-                    // The runs between the two stay text.
-                    openers.removeSubrange((search + 1)...)
-                    if delimiters[opener].left == 0 {
-                        openers.remove(at: search)
-                        search -= 1
+                    // The runs of any kind between the two stay text.
+                    for kind in openers.keys {
+                        while let last = openers[kind]?.last, last > opener {
+                            openers[kind]?.removeLast()
+                        }
                     }
+                    if delimiters[opener].left == 0 { openers[mark]?.removeLast() }
                 }
             }
-            if delimiters[closer].canOpen, delimiters[closer].left > 0 { openers.append(closer) }
+            if delimiters[closer].canOpen, delimiters[closer].left > 0 { openers[mark, default: []].append(closer) }
         }
         return spans
     }

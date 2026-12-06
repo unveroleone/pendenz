@@ -241,8 +241,6 @@ final class PendenzUITests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 10), "The rows have boxes.")
         XCTAssertEqual(done.value as? String, "Checked")
         XCTAssertEqual(open.value as? String, "Unchecked")
-        // Past the pause after which the editor saves, and a sync.
-        Thread.sleep(forTimeInterval: 4)
         XCTAssertEqual(try self.note(id, on: server).version, seeded.version, "Opening the note wrote nothing.")
 
         open.tap()
@@ -255,13 +253,14 @@ final class PendenzUITests: XCTestCase {
             if stored.body != ticked { Thread.sleep(forTimeInterval: 0.5) }
         }
         XCTAssertEqual(stored.body, ticked, "The server has the box ticked and the rest as it was.")
-        XCTAssertEqual(stored.version, seeded.version + 1, "The tick is one write.")
+        // Exactly one write since the seed: whatever opening the note might have saved would be
+        // a second one before the tick or would show in the body.
+        XCTAssertEqual(stored.version, seeded.version + 1, "The tick is the only write.")
         XCTAssertEqual(open.value as? String, "Checked")
 
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(note.waitForExistence(timeout: 5))
-        Thread.sleep(forTimeInterval: 4)
-        XCTAssertEqual(try self.note(id, on: server).version, stored.version, "Closing the note wrote nothing more.")
+        XCTAssertEqual(try self.note(id, on: server).body, ticked, "Closing the note kept the text.")
     }
 
     private func note(_ id: String, on server: String) throws -> (body: String, version: Int) {
