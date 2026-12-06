@@ -1,8 +1,8 @@
 import XCTest
 
 // Flows that need a finger: swipes, drags, the notification prompt, typing a pairing code,
-// searching, putting back from the trash, deleting a project, the attachments of a note and
-// sharing a page from Safari.
+// searching, putting back from the trash, deleting a project, the attachments and the boxes of
+// a note and sharing a page from Safari.
 // They run against servers that `apple/uitest.sh` starts and seeds. Without its environment
 // every test is skipped.
 @MainActor
@@ -222,6 +222,53 @@ final class PendenzUITests: XCTestCase {
         }
         XCTAssertEqual(names, ["Reminder.txt"], "The server removed the picture and kept the file.")
         app.navigationBars.buttons.firstMatch.tap()
+    }
+
+    // A note shows its boxes, and a tick on a box writes one character without bringing up the
+    // keyboard: the version has not moved when the boxes show, the tick is the only write the
+    // server has seen when it arrives, and the table an agent wrote stays as typed.
+    func testNoteChecklistRoundTrip() throws {
+        try XCTSkipIf(isSidebarLayout, "Runs on the iPhone layout.")
+        let server = try value("PENDENZ_LOCAL")
+        let id = try value("PENDENZ_CHECKLIST_ID")
+        let seeded = try note(id, on: server)
+        let app = try launch(tab: "notes")
+        let note = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Camping'")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "The note is in the list.")
+        note.tap()
+
+        let done = app.buttons["Book the site"].firstMatch
+        let open = app.buttons["Pack the tent"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "The rows have boxes.")
+        XCTAssertEqual(done.value as? String, "Checked")
+        XCTAssertEqual(open.value as? String, "Unchecked")
+        XCTAssertEqual(try self.note(id, on: server).version, seeded.version, "Opening the note wrote nothing.")
+
+        open.tap()
+        XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "A tick does not bring up the keyboard.")
+        let ticked = seeded.body.replacingOccurrences(of: "- [ ] Pack", with: "- [x] Pack")
+        var stored = seeded
+        let deadline = Date.now.addingTimeInterval(15)
+        while stored.body != ticked, Date.now < deadline {
+            stored = try self.note(id, on: server)
+            if stored.body != ticked { Thread.sleep(forTimeInterval: 0.5) }
+        }
+        XCTAssertEqual(stored.body, ticked, "The server has the box ticked and the rest as it was.")
+        // Exactly one write since the seed: whatever opening the note might have saved would be
+        // a second one before the tick or would show in the body.
+        XCTAssertEqual(stored.version, seeded.version + 1, "The tick is the only write.")
+        XCTAssertEqual(open.value as? String, "Checked")
+
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertEqual(try self.note(id, on: server).body, ticked, "The text is the same after closing.")
+    }
+
+    private func note(_ id: String, on server: String) throws -> (body: String, version: Int) {
+        let data = try Data(contentsOf: URL(string: server + "/api/notes/\(id)")!)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let note = object?["note"] as? [String: Any]
+        return (note?["body"] as? String ?? "", note?["version"] as? Int ?? -1)
     }
 
     private func files(ofNote id: String, on server: String) throws -> [String] {

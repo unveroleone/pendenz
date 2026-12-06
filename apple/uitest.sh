@@ -130,6 +130,17 @@ printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR42mOI6jlBEmI
 printf 'Bring the spare key.\n' | curl -fs -X POST "$local_url/api/notes/$note_id/files" \
     -H 'Content-Type: text/plain' -H 'Pendenz-File-Name: Reminder.txt' -H 'Idempotency-Key: seed-file' \
     --data-binary @- >/dev/null
+# A checklist note with a table an agent wrote, for the round trip. Its ID goes to the test.
+listed="$(curl -fs -X POST "$local_url/api/notes" -H 'Content-Type: application/json' \
+    -H 'Idempotency-Key: seed-checklist' \
+    -d '{"body": "Camping\n\n- [x] Book the site\n- [ ] Pack the tent\n\n| Day | Plan |\n|---|---|\n| Sat | **Hike** |\n"}')"
+checklist_id="$(printf '%s' "$listed" | sed 's/.*[{,]"id":\([0-9]*\).*/\1/')"
+case "$checklist_id" in
+'' | *[!0-9]*)
+    echo "The checklist note was not seeded: $listed" >&2
+    exit 1
+    ;;
+esac
 n=0
 for title in "Drag A" "Drag B" "Drag C" "Swipe left" "Swipe right"; do
     n=$((n + 1))
@@ -165,4 +176,5 @@ fi
 
 TEST_RUNNER_PENDENZ_LOCAL="$local_url" TEST_RUNNER_PENDENZ_PAIRED="$paired_url" TEST_RUNNER_PENDENZ_CODE="$code" \
     TEST_RUNNER_PENDENZ_SEARCH_ID="$search_id" TEST_RUNNER_PENDENZ_NOTE_ID="$note_id" \
+    TEST_RUNNER_PENDENZ_CHECKLIST_ID="$checklist_id" \
     xcodebuild "$@"

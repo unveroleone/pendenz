@@ -1472,9 +1472,11 @@ final class Store {
         return add(item)
     }
 
-    // "- Call the dentist" and "- [ ] Call the dentist" are the task without their mark.
+    // "- Call the dentist", "- [ ] Call the dentist" and "[ ] Call the dentist" are the task
+    // without their mark.
     private static func withoutListMark(_ line: String) -> String {
-        for mark in ["- [ ] ", "- [x] ", "* [ ] ", "- ", "* ", "+ "] where line.hasPrefix(mark) {
+        let marks = ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "[ ] ", "[x] ", "[X] ", "- ", "* ", "+ "]
+        for mark in marks where line.hasPrefix(mark) {
             return String(line.dropFirst(mark.count))
         }
         return line
@@ -1486,8 +1488,12 @@ final class Store {
         let words = query.split(separator: " ")
         guard !words.isEmpty else { return notes }
         return notes.filter { note in
-            let text = note.locked && !readsLocked ? note.title : note.body
-            return words.allSatisfy { text.localizedStandardContains($0) }
+            if note.locked, !readsLocked {
+                return words.allSatisfy { note.title.localizedStandardContains($0) }
+            }
+            // The text as typed, or as the editor shows it: "bold word" finds "**bold** word".
+            return words.allSatisfy { note.body.localizedStandardContains($0) }
+                || words.allSatisfy { NoteMarkdown.plainText(note.body).localizedStandardContains($0) }
         }
     }
 

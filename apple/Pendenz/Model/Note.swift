@@ -37,12 +37,13 @@ nonisolated struct Note: Identifiable, Hashable, Sendable, Codable {
         Self.title(of: body)
     }
 
-    // What follows the title, on one line, for the row in the list.
+    // What follows the title, on one line, for the row in the list: the text as the editor
+    // shows it, without the marks of its markdown.
     var preview: String {
         let lines = body.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        return lines.dropFirst().prefix(3).joined(separator: " ")
+        return lines.dropFirst().lazy.map(NoteMarkdown.plain).filter { !$0.isEmpty }.prefix(3).joined(separator: " ")
     }
 
     static func title(of text: String) -> String {

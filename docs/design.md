@@ -64,7 +64,11 @@ The inbox and each project have a manual order through `position` on the item, h
 
 A note is context. An item is something to do. Notes do not have a status, a date or a reminder, and agents do not pick up work from them.
 
-A note is a plain markdown text of up to 100,000 characters, stored as typed (only `\r\n` becomes `\n`). It has no title field: the first line is the title. It can belong to a project, be pinned, be hidden from agents and be locked, and it can carry pictures and files as an item does (see "Files"). There are no folders and no rich text. The app shows the markdown as typed and does not render it. Addresses in a note or an item's description open with a tap or a click, as in Apple's Notes, also while the text is edited: the app finds them in the text as typed (`http`, `https` and `mailto` only), and nothing of that reaches what is saved or synced. In `[label](https://…)` the address is the link and the label stays plain text.
+A note is a plain markdown text of up to 100,000 characters, stored as typed (only `\r\n` becomes `\n`). It has no title field: the first line is the title. It can belong to a project, be pinned, be hidden from agents and be locked, and it can carry pictures and files as an item does (see "Files"). There are no folders, and the markdown is the only format: no rich text is stored.
+
+The app shows the markdown of a note formatted, as Apple's Notes shows its own: the first line as the title, headings, bold, italic, struck and code text, quotes, bullets, numbers, and boxes to tick for `- [ ]`, `- [x]` and the short form `[ ] 1.` (a box in front of the number, or after it as in `1. [ ]`). The editor works on the markdown itself ([`NoteTextView.swift`](../apple/Pendenz/Views/NoteTextView.swift), [`NoteMarkdown.swift`](../apple/Pendenz/Model/NoteMarkdown.swift)): its characters are always the stored text, and the formatting is only attributes on them. The marks are folded out of sight, and the line being edited shows its own, dimmed, so they can be changed by typing. Opening and closing a note therefore never changes it, also when an agent wrote markdown the app does not know (a table, HTML): that stays as typed. Ticking a box writes one character, `x` or a space. Return continues a list, a box always starts open, and Return on an empty row ends the list. The Format menu, the toolbar and the bar over the iPhone keyboard write markdown too, as `- [ ] `, `- `, `1. `, `## ` or `**…**`, and Undo takes every change back, typed or made by a button. The list, the search and Spotlight read the text without its marks (`NoteMarkdown.plainText`). Item descriptions keep the markdown as typed.
+
+Addresses in a note or an item's description open with a tap or a click, as in Apple's Notes, also while the text is edited: the app finds them in the text as typed (`http`, `https` and `mailto` only), and nothing of that reaches what is saved or synced. In a note, `[label](https://…)` shows its label as the link and folds the address; in a description the address is the link and the label stays plain text.
 
 A note can be turned into an item in the app, as a whole or from selected text. The first line is read the way quick add reads it and becomes the title.
 
@@ -500,7 +504,7 @@ Pendenz is for one person and a few agents. Many protections that a multi-user s
 | The app sends a completion two seconds after the tap, so it can be taken back | An app closed in those two seconds sends it at the next launch | Send at once and undo with a second request |
 | A revoked device keeps its rows until it is paired or unpaired | Someone with that unlocked device's file system could read them | Delete them on the 401 |
 
-Left out of the product on purpose: folders for notes, rich text, nested subtasks, colors per project, a manual order of projects, a web app, and emptying the trash.
+Left out of the product on purpose: folders for notes, rich text stored in any other format than markdown (the app shows the markdown of a note formatted, see "Notes"), nested subtasks, colors per project, a manual order of projects, a web app, and emptying the trash.
 
 ## Not built yet
 

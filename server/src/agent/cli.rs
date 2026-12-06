@@ -21,8 +21,8 @@ item or note, and a picture there has a width and a height. An item's place in t
 list is its position, highest first: update it to a number between two neighbours.
 A note with \"locked\": true is private to the owner: use its text for the task at hand only, \
 and do not save or copy it anywhere; the same holds for its files. You can lock a note with \"locked\": true; only the owner \
-removes a lock. Write notes very short and in plain text: a title line, then only the facts \
-the owner needs.
+removes a lock. Write notes short, in plain markdown: a title line, then only the facts the \
+owner needs, as short lines, \"- \" points or \"- [ ] \" boxes; no log of updates.
 Every write takes --key KEY; reuse the key when you retry the same action after a network \
 error, so it cannot apply twice.";
 
