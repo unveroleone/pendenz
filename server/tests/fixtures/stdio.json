@@ -12,7 +12,7 @@
         "protocolVersion": "2025-06-18",
         "serverInfo": {
           "name": "pendenz",
-          "version": "0.6.0"
+          "version": "0.6.1"
         }
       }
     },
@@ -1482,7 +1482,7 @@
         "_meta": {
           "io.modelcontextprotocol/serverInfo": {
             "name": "pendenz",
-            "version": "0.6.0"
+            "version": "0.6.1"
           }
         },
         "cacheScope": "private",
@@ -1742,7 +1742,7 @@
         "protocolVersion": "2025-06-18",
         "serverInfo": {
           "name": "pendenz",
-          "version": "0.6.0"
+          "version": "0.6.1"
         }
       }
     },
