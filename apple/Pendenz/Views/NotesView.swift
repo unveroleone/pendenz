@@ -334,8 +334,8 @@ struct NoteRow: View {
     }
 }
 
-// The note that is open, as plain text. It is saved a moment after the typing stops, when
-// another note is opened and when the editor closes.
+// The note that is open, its markdown shown formatted (`NoteTextView`). It is saved a moment
+// after the typing stops, when another note is opened and when the editor closes.
 struct NoteEditorView: View {
     @Environment(Store.self) private var store
     @Environment(Navigation.self) private var navigation
@@ -351,9 +351,11 @@ struct NoteEditorView: View {
     // False while the note that was asked for is not in the store yet, right after launch.
     // Its text is then not on screen, and nothing may be saved or trashed in its name.
     @State private var isLoaded = false
-    // The text as the editor holds it: the characters of `text` with a link on each address.
-    @State private var linked = AttributedString()
-    @State private var selection = AttributedTextSelection()
+    // Counts the notes opened in this editor, so the text view starts over for each one.
+    @State private var session = 0
+    // The marked part of the text, when there is one.
+    @State private var selectedText: String?
+    @State private var editor = NoteEditorController()
     // The note being edited. Missing for a new note until its first character is typed.
     @State private var currentID: Int?
     // The new note this editor was given (`Navigation.newNotes`).
@@ -363,7 +365,7 @@ struct NoteEditorView: View {
     // What the add menu of the attachments asks for, and what went wrong adding one.
     @State private var attachmentRequest: AttachmentSource?
     @State private var attachmentFailure: String?
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
     private var lock: NoteLock { .shared }
 
     private static let pause: Duration = .milliseconds(1500)
@@ -416,29 +418,24 @@ struct NoteEditorView: View {
             if isGated {
                 lockedPlaceholder
             } else {
-                TextEditor(text: editorText, selection: $selection)
-                    .linkTextEditor()
-                    .disabled(!isLoaded)
-                    .focused($isFocused)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    // The editor insets its text by five points itself, and on iOS by eight
-                    // from the top.
-                    .padding(.horizontal, 11)
-                    #if os(macOS)
-                    .padding(.top, 8)
-                    #endif
-                    .overlay(alignment: .topLeading) {
-                        if text.isEmpty, isLoaded {
-                            Text("Write a note. The first line is its title.")
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, 16)
-                                .padding(.top, 8)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
+                NoteTextView(
+                    text: $text,
+                    session: session,
+                    isEditable: isLoaded,
+                    isFocused: $isFocused,
+                    selectedText: $selectedText,
+                    controller: editor,
+                )
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty, isLoaded {
+                        Text("Write a note. The first line is its title.")
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
-                    .accessibilityLabel("Note text")
+                }
                 if let note {
                     // Keyed by the note, so no thumbnail or preview of another note stays.
                     NoteAttachments(noteID: note.id, failure: $attachmentFailure)
@@ -467,28 +464,13 @@ struct NoteEditorView: View {
             if isWriting { isFocused = true }
         }
         .onChange(of: navigation.newNotes, initial: true) { _, count in newNote = count }
-        .onChange(of: text, initial: true) {
-            // Set from outside the editor: another note, the first sync, another device. The
-            // selection belonged to the text that was there.
-            if String(linked.characters) != text {
-                linked = Links.marked(text)
-                selection = AttributedTextSelection()
-            }
-            createIfNeeded()
-        }
+        .onChange(of: text, initial: true) { createIfNeeded() }
         .task(id: text) {
             try? await Task.sleep(for: Self.pause)
             if !Task.isCancelled { save() }
         }
-        .task(id: LinkPass(text: text, isSelecting: selectedText != nil)) {
-            // An address typed or changed since the links were made gets its link after the
-            // same pause. Only then, because each new value is a step for undo, and not while
-            // text is selected: a new value would take the selection that "Turn Selection into
-            // Item" reads. Clearing the selection starts the pass again.
-            try? await Task.sleep(for: Self.pause)
-            guard !Task.isCancelled, selectedText == nil else { return }
-            if Links.places(in: linked) != Links.places(in: text) { linked = Links.marked(text) }
-        }
+        // The format commands of the menu bar reach the editor while its text is on screen.
+        .focusedSceneValue(\.noteEditor, isGated || !isLoaded ? nil : editor)
         .onChange(of: note?.body) { old, new in
             // An edit from another device shows up, unless something was typed here since
             // the last save. Then the text here is the later edit and stays.
@@ -691,24 +673,6 @@ struct NoteEditorView: View {
         }
     }
 
-    // The editor writes its characters to `text`, which everything else reads and saves.
-    private var editorText: Binding<AttributedString> {
-        Binding {
-            linked
-        } set: { new in
-            linked = Links.checked(new) ?? new
-            let plain = String(new.characters)
-            if plain != text { text = plain }
-        }
-    }
-
-    // The marked part of the text, when there is one.
-    private var selectedText: String? {
-        guard case .ranges(let ranges) = selection.indices(in: linked) else { return nil }
-        let piece = ranges.ranges.map { String(linked[$0].characters) }.joined()
-        return piece.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : piece
-    }
-
     // MARK: Opening and saving
 
     private func open(_ id: Int?) {
@@ -728,7 +692,8 @@ struct NoteEditorView: View {
         text = note?.body ?? ""
         // A new note has nothing to load.
         isLoaded = id == nil || note != nil
-        selection = AttributedTextSelection()
+        selectedText = nil
+        session += 1
         if id != nil { navigation.isWritingNote = false }
         // Opening a locked note is the wish to read it, so the question comes by itself.
         if note?.locked == true, !lock.isOpen { unlock() }
@@ -854,11 +819,4 @@ private struct NoteTitle: ViewModifier {
             content
         }
     }
-}
-
-// What starts the note editor's pass over its links: a change of the text, or a selection
-// that begins or ends.
-private struct LinkPass: Equatable {
-    let text: String
-    let isSelecting: Bool
 }
