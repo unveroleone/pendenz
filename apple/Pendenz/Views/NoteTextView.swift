@@ -38,6 +38,8 @@ struct NoteTextView {
     @Binding var isFocused: Bool
     @Binding var selectedText: String?
     let controller: NoteEditorController
+    // The format bar over the keyboard, on the iPhone layout.
+    var showsKeyboardBar = false
 
     func makeCoordinator() -> NoteTextCoordinator {
         NoteTextCoordinator(self)
@@ -81,6 +83,7 @@ final class NoteTextCoordinator: NSObject {
         parent.controller.coordinator = self
         guard let textView else { return }
         textView.isEditable = parent.isEditable
+        textView.showKeyboardBar(parent.showsKeyboardBar, editor: parent.controller)
         if session != parent.session {
             session = parent.session
             load(parent.text, keepingSelection: false)
@@ -326,15 +329,23 @@ final class NoteTextCoordinator: NSObject {
     // The boxes and bullets of the rows on screen, from where TextKit laid out their marks.
     func rowPlaces() -> [NoteRowPlace] {
         guard let textView, let storage, let style,
-              let layout = textView.textLayoutManager, let content = layout.textContentManager,
-              let viewport = layout.textViewportLayoutController.viewportRange else { return [] }
+              let layout = textView.textLayoutManager, let content = layout.textContentManager else { return [] }
         let text = storage.string as NSString
         let origin = textView.textOrigin
         let documentStart = content.documentRange.location
+        // What is on screen, in the text container's terms, and a screen above and below. Not
+        // TextKit's viewport, which can lag behind a scroll by one layout pass.
+        let visible = textView.visibleTextRect
+        let area = visible.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: 0, dy: -max(visible.height, 200))
+        layout.ensureLayout(for: area)
+        let first = layout.textLayoutFragment(for: CGPoint(x: 0, y: max(0, area.minY)))
         var places: [NoteRowPlace] = []
-        layout.enumerateTextLayoutFragments(from: viewport.location, options: [.ensuresLayout]) { fragment in
+        layout.enumerateTextLayoutFragments(
+            from: first?.rangeInElement.location ?? documentStart,
+            options: [.ensuresLayout],
+        ) { fragment in
+            if fragment.layoutFragmentFrame.minY > area.maxY { return false }
             let range = fragment.rangeInElement
-            if range.location.compare(viewport.endLocation) != .orderedAscending { return false }
             let start = content.offset(from: documentStart, to: range.location)
             let length = content.offset(from: range.location, to: range.endLocation)
             let paragraph = NSIntersectionRange(
@@ -411,8 +422,7 @@ extension NoteTextView: UIViewRepresentable {
 
 typealias NativeNoteTextView = NoteUITextView
 
-// Holds the text view and lists the boxes after it for VoiceOver: the text view is one element,
-// so its own subviews would not be found.
+// Holds the text view. VoiceOver finds the boxes as the text view's own children.
 final class NoteTextContainer: UIView {
     private(set) var textView: NoteUITextView?
 
@@ -426,16 +436,11 @@ final class NoteTextContainer: UIView {
             textView.topAnchor.constraint(equalTo: topAnchor),
             textView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        textView.onRows = { [weak self] buttons in
-            guard let self, let textView = self.textView else { return }
-            accessibilityElements = [textView] + buttons
-        }
     }
 }
 
 final class NoteUITextView: UITextView {
     weak var coordinator: NoteTextCoordinator?
-    var onRows: (([UIView]) -> Void)?
 
     var selection: NSRange {
         get { selectedRange }
@@ -453,6 +458,12 @@ final class NoteUITextView: UITextView {
     var textOrigin: CGPoint {
         CGPoint(x: textContainerInset.left, y: textContainerInset.top)
     }
+
+    var visibleTextRect: CGRect {
+        bounds
+    }
+
+    private var lastSize = CGSize.zero
 
     func focus(_ isFocused: Bool) {
         guard isFocused != isFirstResponder, window != nil else { return }
@@ -473,8 +484,21 @@ final class NoteUITextView: UITextView {
         setNeedsLayout()
     }
 
+    func showKeyboardBar(_ isShown: Bool, editor: NoteEditorController) {
+        guard isShown != (inputAccessoryView != nil) else { return }
+        inputAccessoryView = isShown ? NoteKeyboardAccessory(editor: editor) { [weak self] in
+            _ = self?.resignFirstResponder()
+        } : nil
+        if isFirstResponder { reloadInputViews() }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        // The keyboard took room from the text: the row with the caret stays in sight.
+        if bounds.size != lastSize {
+            lastSize = bounds.size
+            if isFirstResponder { scrollRangeToVisible(selectedRange) }
+        }
         coordinator?.layoutRows()
     }
 
@@ -501,6 +525,7 @@ extension NoteTextCoordinator: UITextViewDelegate, NSTextStorageDelegate {
         textView.allowsEditingTextAttributes = false
         // `--` and `---` are markdown, not a dash.
         textView.smartDashesType = .no
+        textView.showsHorizontalScrollIndicator = false
         textView.linkTextAttributes = [
             .foregroundColor: UIColor.label,
             .underlineStyle: NSUnderlineStyle.single.rawValue,
@@ -586,7 +611,33 @@ extension NoteTextCoordinator: UITextViewDelegate, NSTextStorageDelegate {
             view.removeFromSuperview()
         }
         rows = kept
-        textView.onRows?(kept.values.filter(\.isButton).sorted { $0.frame.minY < $1.frame.minY })
+    }
+}
+
+// The view over the keyboard that holds `NoteKeyboardBar`.
+final class NoteKeyboardAccessory: UIView {
+    init(editor: NoteEditorController, dismiss: @escaping () -> Void) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 0, height: 56))
+        autoresizingMask = .flexibleWidth
+        let host = UIHostingController(rootView: NoteKeyboardBar(editor: editor, dismiss: dismiss))
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: 56)
     }
 }
 
@@ -594,10 +645,6 @@ extension NoteTextCoordinator: UITextViewDelegate, NSTextStorageDelegate {
 final class NoteRowView: UIButton {
     private weak var coordinator: NoteTextCoordinator?
     private var place: NoteRowPlace?
-
-    var isButton: Bool {
-        place?.mark != .bullet
-    }
 
     init(coordinator: NoteTextCoordinator) {
         self.coordinator = coordinator
@@ -710,6 +757,10 @@ final class NoteNSTextView: NSTextView {
         textContainerOrigin
     }
 
+    var visibleTextRect: CGRect {
+        visibleRect
+    }
+
     func focus(_ isFocused: Bool) {
         guard let window, isFocused != isEditingText else { return }
         Task { @MainActor in
@@ -727,6 +778,8 @@ final class NoteNSTextView: NSTextView {
     func setNeedsRowLayout() {
         Task { @MainActor [weak self] in self?.coordinator?.layoutRows() }
     }
+
+    func showKeyboardBar(_: Bool, editor _: NoteEditorController) {}
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()

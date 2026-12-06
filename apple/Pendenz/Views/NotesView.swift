@@ -340,6 +340,7 @@ struct NoteEditorView: View {
     @Environment(Store.self) private var store
     @Environment(Navigation.self) private var navigation
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
     // Over the list on the iPhone the editor names its note in the bar. Next to the list the
     // bar keeps saying "Notes".
     let showsTitle: Bool
@@ -425,6 +426,7 @@ struct NoteEditorView: View {
                     isFocused: $isFocused,
                     selectedText: $selectedText,
                     controller: editor,
+                    showsKeyboardBar: isPhone,
                 )
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty, isLoaded {
@@ -567,8 +569,30 @@ struct NoteEditorView: View {
         }
     }
 
+    // The iPhone layout, where the format controls sit over the keyboard instead of in the bar.
+    private var isPhone: Bool {
+        #if os(iOS)
+        sizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
     @ToolbarContentBuilder
     private func toolbar(_ note: Note?) -> some ToolbarContent {
+        // As in Notes on iPad and Mac: the checklist and the format menu first.
+        if !isPhone {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if !isGated {
+                    Button(NoteFormat.checklist.title, systemImage: NoteFormat.checklist.systemImage) {
+                        editor.perform(.checklist)
+                    }
+                    .disabled(!isLoaded)
+                    NoteFormatMenu(editor: editor)
+                        .disabled(!isLoaded)
+                }
+            }
+        }
         ToolbarItem(placement: .primaryAction) {
             // Nothing of a locked note is offered while its lock is closed.
             if !isGated {

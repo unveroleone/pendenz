@@ -34,6 +34,7 @@ struct PendenzApp: App {
         #endif
         .commands {
             AppCommands(session: session)
+            NoteFormatCommands()
         }
         #if os(macOS)
         SwiftUI.Settings {
