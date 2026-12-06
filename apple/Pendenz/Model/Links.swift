@@ -8,9 +8,9 @@ enum Links {
     // Only these open. The detector also finds `shortcuts://`, `tel:` or `ftp://`, which stay
     // plain text: the system opens a link tapped in an editor itself, past the app's `openURL`,
     // so a link that is made is a link that opens.
-    static let schemes: Set<String> = ["http", "https", "mailto"]
+    nonisolated static let schemes: Set<String> = ["http", "https", "mailto"]
 
-    static func opens(_ url: URL) -> Bool {
+    nonisolated static func opens(_ url: URL) -> Bool {
         url.scheme.map { schemes.contains($0.lowercased()) } ?? false
     }
 
@@ -72,6 +72,15 @@ enum Links {
         }
     }
 
+    // The addresses that open in a part of a text, as ranges of the text, with where they lead.
+    nonisolated static func addresses(in text: NSString, range: NSRange) -> [(range: NSRange, url: URL)] {
+        guard let detector, range.length > 0 else { return [] }
+        return detector.matches(in: text as String, range: range).compactMap { match in
+            guard let url = match.url, opens(url) else { return nil }
+            return (match.range, url)
+        }
+    }
+
     private static func found(in plain: String) -> [(Range<String.Index>, URL)] {
         guard let detector else { return [] }
         return detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)).compactMap { match in
@@ -80,7 +89,8 @@ enum Links {
         }
     }
 
-    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    private nonisolated static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link
+        .rawValue)
 }
 
 // One link in a text, counted in Unicode scalars.
