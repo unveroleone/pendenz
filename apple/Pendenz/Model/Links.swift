@@ -2,8 +2,9 @@ import Foundation
 import SwiftUI
 
 // The addresses in the text of a note or a description, which open with a tap or a click as
-// in Notes. The text stays as typed: markdown is not rendered, and the address inside
-// `[label](https://…)` is the link. Links never reach what is saved or synced.
+// in Notes. In a description the text stays as typed and the address inside `[label](https://…)`
+// is the link; the note editor shows the label as the link (`NoteMarkdown`). Links never reach
+// what is saved or synced.
 enum Links {
     // Only these open. The detector also finds `shortcuts://`, `tel:` or `ftp://`, which stay
     // plain text: the system opens a link tapped in an editor itself, past the app's `openURL`,

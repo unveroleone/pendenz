@@ -73,3 +73,6 @@ jobs:
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             build
+      - name: Test the note text
+        if: matrix.name == 'macOS'
+        run: apple/notetext-test.sh

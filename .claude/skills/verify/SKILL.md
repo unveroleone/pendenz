@@ -18,7 +18,7 @@ The script compares the branch with its merge base on `origin/main` (`--base <re
 | --- | --- | --- |
 | anything | Prettier | |
 | `server/`, `Cargo.*`, `rust-toolchain.toml` | `cargo fmt`, clippy, `cargo test` (with the agent fixtures) | |
-| `apple/`, `.swiftformat` | SwiftFormat, iOS Simulator build | Mac build, `apple/uitest.sh` |
+| `apple/`, `.swiftformat` | SwiftFormat, the note text tests (`apple/notetext-test.sh`), iOS Simulator build | Mac build, `apple/uitest.sh` |
 
 `--all` runs every part. `--ipad "<simulator>"` adds the UI tests on an iPad simulator; use it when a change touches the sidebar layout. The UI tests wait for another run on the same machine, unless `PENDENZ_UITEST_SIMULATOR` and the port variables of `apple/uitest.sh` give this run its own simulator and ports.
 

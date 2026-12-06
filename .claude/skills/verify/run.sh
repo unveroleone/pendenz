@@ -148,6 +148,7 @@ fi
 
 if [ -n "$apple" ]; then
     check "swiftformat" swiftformat --lint .
+    check "note text tests" apple/notetext-test.sh
     check "build iOS Simulator" xcode_build "platform=iOS Simulator,name=$simulator"
     if [ "$tier" = full ]; then
         check "build Mac" xcode_build "platform=macOS"
