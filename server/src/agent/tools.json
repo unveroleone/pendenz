@@ -1128,7 +1128,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Add a note. Check search_notes first for a note that already covers the subject, and append to that one instead. Keep it very short and in plain text: a title line, then only the facts the owner needs. Returns the note as a compact row with its id and version.",
+    "description": "Add a note. Check search_notes first for a note that already covers the subject, and append to that one instead. Keep it short, in plain markdown: a title line, then only the facts the owner needs, as short lines, \"- \" points or \"- [ ] \" boxes. Returns the note as a compact row with its id and version.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
@@ -1292,7 +1292,7 @@
           "type": "string"
         },
         "text": {
-          "description": "Markdown. Start it with an empty line to set it apart from the text before.",
+          "description": "Markdown: new facts only, short, with no dated entry or \"Update:\" line. Start it with an empty line to set it apart from the text before.",
           "maxLength": 20000,
           "minLength": 1,
           "type": "string"
