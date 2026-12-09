@@ -172,14 +172,19 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         center.removeAllDeliveredNotifications()
     }
 
+    // Both delegate methods run on the main actor. Swift hands the system its completion handler
+    // where an async method ends, and UIKit's handler for a tap that opens the app has to be
+    // called on the main thread: from a nonisolated method it was called on another thread, and
+    // the app crashed on every tap on a notification.
+
     // A reminder that fires while the app is open is shown as well.
-    nonisolated func userNotificationCenter(
+    func userNotificationCenter(
         _: UNUserNotificationCenter, willPresent _: UNNotification,
     ) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]
     }
 
-    nonisolated func userNotificationCenter(
+    func userNotificationCenter(
         _: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     ) async {
         let info = response.notification.request.content.userInfo
