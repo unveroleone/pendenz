@@ -133,7 +133,17 @@ final class PendenzUITests: XCTestCase {
     func testReminderFires() throws {
         try XCTSkipIf(isSidebarLayout, "Runs on the iPhone layout.")
         let app = try launch(tab: "reminders")
-        // A due time at least a minute ahead, on the full minute.
+        let banner = addReminder(app, title: "Reminder test")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(banner.waitForExistence(timeout: 150), "The reminder arrives as a notification.")
+        // A tap on it brings the app back with the item open. It crashed the app before.
+        banner.tap()
+        expectItemOpened(app)
+    }
+
+    // Adds an item with a reminder at least a minute ahead, on the full minute, and turns on
+    // notifications when the app asks. Returns the notification's banner to wait for.
+    private func addReminder(_ app: XCUIApplication, title: String) -> XCUIElement {
         let due = Date(timeIntervalSince1970: ((Date.now.timeIntervalSince1970 + 60) / 60).rounded(.up) * 60)
         let clock = due
             .formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
@@ -143,7 +153,7 @@ final class PendenzUITests: XCTestCase {
         add.tap()
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeText("Reminder test \(clock)\n")
+        field.typeText("\(title) \(clock)\n")
         // Leave quick add with a tap outside its sheet.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
@@ -155,10 +165,17 @@ final class PendenzUITests: XCTestCase {
             allow.tap()
             XCTAssertTrue(turnOn.waitForNonExistence(timeout: 5))
         }
-        XCUIDevice.shared.press(.home)
-        let banner = springboard.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS 'Reminder test'")).firstMatch
-        XCTAssertTrue(banner.waitForExistence(timeout: 150), "The reminder arrives as a notification.")
+        return springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+    }
+
+    // After a tap on a reminder: the app is in front, shows the item and is still running a
+    // moment later.
+    private func expectItemOpened(_ app: XCUIApplication) {
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "The tap brings the app to the front.")
+        XCTAssertTrue(app.navigationBars["Item"].waitForExistence(timeout: 15), "The tap opens the item.")
+        XCTAssertFalse(app.wait(for: .notRunning, timeout: 3), "The app is still running.")
+        XCTAssertEqual(app.state, .runningForeground)
     }
 
     func testNoteIsWrittenAndTurnedIntoAnItem() throws {
@@ -463,6 +480,17 @@ final class PendenzUITests: XCTestCase {
             app.staticTexts["Inbox"].firstMatch.waitForExistence(timeout: 15),
             "Paired, and the lists are on screen.",
         )
+
+        // A tap on a reminder that has to start the app. Here and not in a test of its own:
+        // a launch by the system carries no `-apiURL`, so it needs a paired app, and the code
+        // from `apple/uitest.sh` pairs once. Reminders asks for notifications if nobody has.
+        app.tabBars.buttons["Reminders"].tap()
+        let banner = addReminder(app, title: "Cold reminder")
+        app.terminate()
+        XCTAssertTrue(banner.waitForExistence(timeout: 150), "The reminder arrives as a notification.")
+        banner.tap()
+        expectItemOpened(app)
+        app.navigationBars["Item"].buttons["Done"].tap()
 
         app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This device.'")).firstMatch
