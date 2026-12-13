@@ -109,6 +109,14 @@ docker compose exec api pendenz pairing-code
 
 It prints a code such as `48TQY-AA7ZA` that works once, for ten minutes. In the app, enter `https://<hostname>`, the code and a name for the device. Every later device gets its code from a paired one, in Settings under "Show a Pairing Code".
 
+A client that needs less than a full device, such as Atrium, which reads and writes but never approves, pairs with a code for those scopes alone:
+
+```sh
+docker compose exec api pendenz pairing-code --scopes read,write
+```
+
+Such a device can make codes for the next device too, for no more than it holds itself.
+
 ```sh
 docker compose exec api pendenz list-devices
 docker compose exec api pendenz revoke-device <device id>

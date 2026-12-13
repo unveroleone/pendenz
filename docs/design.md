@@ -239,7 +239,7 @@ Tokens are `pdz_` plus 64 hex characters, stored as a SHA-256 hash. They are iss
 | `read` | Lists, details, the changes feed, files, the settings |
 | `write` | Every write that goes through `write` |
 | `propose` | Reserved; nothing uses it yet |
-| `approve` | Device routes: pairing codes, the device list, revoking; changing the settings |
+| `approve` | Device routes: pairing codes for a full device, the device list, revoking; changing the settings |
 | `telegram` | Only for the identity `telegram-bridge`, which gets no other scope. Items it adds are marked as captured through Telegram |
 | `report` | Sending the agent's own status report (`PUT /api/agents/me/report`), and nothing else |
 
@@ -251,10 +251,11 @@ A new device is paired with a one-time code:
 
 - A code is ten characters in two groups, such as `48TQY-AA7ZA`, from 30 letters and digits that are not mistaken for each other. That is about 49 bits. It works once, for ten minutes, and is stored as a hash. Input is read without the hyphen, spaces and case.
 - The first code comes from `pendenz pairing-code` on the server. A paired device makes the next one with `POST /api/pairing-codes`.
-- `POST /api/pair` takes `{"code", "name"}`, uses the code up and answers once with the device's token: the owner's identity with the scopes `read`, `write`, `propose` and `approve`, without an expiry. It is the only API route without a token, added to the router after the auth layer on purpose.
+- A code can carry scopes: `POST /api/pairing-codes` with `{"scopes": ["read", "write"]}`, or `pendenz pairing-code --scopes read,write`. Only device scopes (`read`, `write`, `propose`, `approve`) are taken. Any owner token may make a code for scopes it holds itself, so a client that only reads and writes (Atrium) pairs the next device with no more than it has; a code without scopes pairs a full device and needs `approve`, as before. The answer names the scopes the code pairs.
+- `POST /api/pair` takes `{"code", "name"}`, uses the code up and answers once with the device's token and its scopes: the owner's identity with the code's scopes, or `read`, `write`, `propose` and `approve` for a code without them, without an expiry. Reading the code and using it up are one `DELETE ... RETURNING`, so two devices sending the same code at once pair one. It is the only API route without a token, added to the router after the auth layer on purpose.
 - `GET /api/devices` lists the devices with their last use, and `DELETE /api/devices/<id>` revokes one. Revoking removes its push token and the unused codes it created.
 
-The device routes, `PATCH /api/settings` and `PUT /api/agents/<id>/job-description` need a human token with `approve` (`require_owner`). Nothing else in the API needs `approve` today.
+The device routes, `PATCH /api/settings` and `PUT /api/agents/<id>/job-description` need a human token with `approve` (`require_owner`), except a pairing code with scopes, which needs a human token that holds them. Nothing else in the API needs `approve` today.
 
 ### Connecting an agent
 
