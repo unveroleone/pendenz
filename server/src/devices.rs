@@ -226,8 +226,12 @@ pub async fn create_code(
         }
         None
     } else {
-        let request: CodeRequest = serde_json::from_slice(&body)
-            .map_err(|_| ApiError::bad("Send no body, or a JSON object with the scopes."))?;
+        // Only an object: serde would also read a struct from a positional array (`[["read"]]`).
+        let request = serde_json::from_slice::<Value>(&body)
+            .ok()
+            .filter(Value::is_object)
+            .and_then(|value| serde_json::from_value::<CodeRequest>(value).ok())
+            .ok_or_else(|| ApiError::bad("Send no body, or a JSON object with the scopes."))?;
         let scopes = code_scopes(&request.scopes).ok_or_else(|| {
             ApiError::bad("Ask for one or more of the scopes read, write, propose and approve.")
         })?;

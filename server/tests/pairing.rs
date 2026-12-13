@@ -198,6 +198,7 @@ async fn a_body_that_is_not_understood_never_makes_a_full_code() {
         "null",
         "nonsense",
         r#"{"scopes": "read"}"#,
+        r#"[["read"]]"#,
     ] {
         assert_eq!(
             make_code_raw(&server, &server.owner, body).await.0,
