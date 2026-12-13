@@ -42,6 +42,8 @@ pub struct Identity {
     pub scopes: Vec<String>,
     // Set for the token of a paired device.
     pub device: Option<String>,
+    // The ID of the token the request came with; None only for local mode without a token.
+    pub token: Option<String>,
 }
 impl Identity {
     pub fn require(&self, scope: &str) -> Result<()> {
@@ -124,6 +126,7 @@ pub async fn lookup(state: &AppState, token: &str) -> Result<Identity> {
         actor: row.actor,
         scopes: row.scopes.split(',').map(str::to_owned).collect(),
         device: row.device_id,
+        token: Some(row.token_id),
     })
 }
 
@@ -172,6 +175,7 @@ pub async fn authenticate(
                 .await?,
             scopes: DEVICE_SCOPES.map(String::from).to_vec(),
             device: None,
+            token: None,
         },
         // No header, or more than one.
         _ => return Err(ApiError::unauthorized()),

@@ -163,3 +163,74 @@ async fn the_command_line_makes_a_code_for_the_scopes_it_is_given() {
         .unwrap();
     assert!(!refused.status.success());
 }
+
+async fn make_code_raw(server: &Server, token: &str, body: &'static str) -> (u16, Value) {
+    // No Content-Type: the body counts all the same.
+    let response = reqwest::Client::new()
+        .post(format!("{}/api/pairing-codes", server.url()))
+        .bearer_auth(token)
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn a_code_without_scopes_needs_every_device_scope() {
+    let server = Server::start().await;
+    for scopes in ["approve", "read,write,approve"] {
+        let token = server.token("owner", scopes);
+        assert_eq!(make_code(&server, &token, None).await.0, 403, "{scopes}");
+    }
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_understood_never_makes_a_full_code() {
+    let server = Server::start().await;
+    let (status, made) = make_code_raw(&server, &server.owner, r#"{"scopes": ["read"]}"#).await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made["scopes"], json!(["read"]));
+    for body in [
+        r#"{"scopes": null}"#,
+        "{}",
+        "null",
+        "nonsense",
+        r#"{"scopes": "read"}"#,
+    ] {
+        assert_eq!(
+            make_code_raw(&server, &server.owner, body).await.0,
+            400,
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_code_pairs_only_while_the_token_that_made_it_works() {
+    let server = Server::start().await;
+    let issued = server.admin(&[
+        "issue-token",
+        "--actor",
+        "owner",
+        "--label",
+        "for a while",
+        "--scopes",
+        "read,write",
+        "--days",
+        "1",
+    ]);
+    let token = issued["token"].as_str().unwrap();
+    let (_, made) = make_code(&server, token, Some(json!({"scopes": ["read", "write"]}))).await;
+    let code = made["code"].as_str().unwrap().to_owned();
+    server.admin(&["revoke-token", issued["id"].as_str().unwrap()]);
+    assert_eq!(pair(&server, &code).await.0, 400);
+    assert!(
+        server
+            .admin(&["list-devices"])
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}

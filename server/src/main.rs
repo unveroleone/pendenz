@@ -381,7 +381,8 @@ async fn pairing_code(db: &SqlitePool, scopes: Option<&str>) -> anyhow::Result<(
         None => None,
     };
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (code, expires_at) = devices::new_pairing_code(&mut tx, None, scopes.as_deref()).await?;
+    let (code, expires_at) =
+        devices::new_pairing_code(&mut tx, None, scopes.as_deref(), None).await?;
     tx.commit().await?;
     let scopes = match &scopes {
         Some(scopes) => scopes.split(',').collect::<Vec<_>>(),
