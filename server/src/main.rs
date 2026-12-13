@@ -116,7 +116,12 @@ enum Command {
         id: String,
     },
     /// Print a one-time code that pairs a new iPhone, iPad or Mac. It works for ten minutes.
-    PairingCode,
+    PairingCode {
+        /// The scopes of the token it pairs, such as read,write for a client that only reads and
+        /// writes. Without it the device gets every device scope, approve included.
+        #[arg(long)]
+        scopes: Option<String>,
+    },
     ListDevices,
     /// Revoke the token of a paired device.
     RevokeDevice {
@@ -363,11 +368,30 @@ async fn revoke_token(db: &SqlitePool, id: &str) -> anyhow::Result<()> {
 }
 
 // The first device is paired with a code from here. Later ones get theirs from a paired device.
-async fn pairing_code(db: &SqlitePool) -> anyhow::Result<()> {
+async fn pairing_code(db: &SqlitePool, scopes: Option<&str>) -> anyhow::Result<()> {
+    let scopes = match scopes {
+        Some(scopes) => {
+            let requested: Vec<&str> = scopes.split(',').map(str::trim).collect();
+            Some(devices::code_scopes(&requested).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "--scopes takes one or more of read, write, propose and approve, separated by commas"
+                )
+            })?)
+        }
+        None => None,
+    };
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (code, expires_at) = devices::new_pairing_code(&mut tx, None).await?;
+    let (code, expires_at) =
+        devices::new_pairing_code(&mut tx, None, scopes.as_deref(), None).await?;
     tx.commit().await?;
-    println!("{}", json!({"code": code, "expires_at": expires_at}));
+    let scopes = match &scopes {
+        Some(scopes) => scopes.split(',').collect::<Vec<_>>(),
+        None => auth::DEVICE_SCOPES.to_vec(),
+    };
+    println!(
+        "{}",
+        json!({"code": code, "expires_at": expires_at, "scopes": scopes})
+    );
     Ok(())
 }
 
@@ -476,7 +500,7 @@ async fn main() -> anyhow::Result<()> {
         } => return issue_token(&db, &actor, &label, &scopes, days).await,
         Command::ListTokens => return list_tokens(&db).await,
         Command::RevokeToken { id } => return revoke_token(&db, &id).await,
-        Command::PairingCode => return pairing_code(&db).await,
+        Command::PairingCode { scopes } => return pairing_code(&db, scopes.as_deref()).await,
         Command::ListDevices => return list_devices(&db).await,
         Command::RevokeDevice { id } => return revoke_device(&db, &id).await,
         Command::Serve => {}

@@ -5,6 +5,7 @@ use crate::{
 };
 use axum::{
     Extension, Json,
+    body::Bytes,
     extract::{Path, State, rejection::JsonRejection},
     http::HeaderMap,
 };
@@ -57,11 +58,33 @@ async fn record(conn: &mut SqliteConnection, action: &str, detail: Value) -> sql
     Ok(())
 }
 
+// The scopes a pairing code may carry, in the order of `DEVICE_SCOPES` and without repeats, as
+// stored: device scopes only (a device acts as the owner; `telegram` and `report` are for agents),
+// at least one. None when the list asks for anything else.
+pub fn code_scopes<S: AsRef<str>>(requested: &[S]) -> Option<String> {
+    if requested.is_empty()
+        || requested
+            .iter()
+            .any(|scope| !auth::DEVICE_SCOPES.contains(&scope.as_ref()))
+    {
+        return None;
+    }
+    let scopes: Vec<&str> = auth::DEVICE_SCOPES
+        .into_iter()
+        .filter(|scope| requested.iter().any(|asked| asked.as_ref() == *scope))
+        .collect();
+    Some(scopes.join(","))
+}
+
 // Stores a new code and returns it as shown to the owner, with the time it expires. Call it inside a
-// write transaction. `created_by` is the device that asked, or None for the command line.
+// write transaction. `created_by` is the device that asked, or None for the command line. `scopes`
+// is the token the code pairs, from `code_scopes`; None pairs a full device. `token_id` is the
+// token that asked: the code pairs only while it works.
 pub async fn new_pairing_code(
     conn: &mut SqliteConnection,
     created_by: Option<&str>,
+    scopes: Option<&str>,
+    token_id: Option<&str>,
 ) -> sqlx::Result<(String, String)> {
     sqlx::query(concat!(
         "DELETE FROM pairing_codes WHERE expires_at <= ",
@@ -71,15 +94,22 @@ pub async fn new_pairing_code(
     .await?;
     let code = new_code();
     let expires_at: String = sqlx::query_scalar(
-        "INSERT INTO pairing_codes(code_hash, created_by, expires_at) \
-         VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)) RETURNING expires_at",
+        "INSERT INTO pairing_codes(code_hash, created_by, scopes, token_id, expires_at) \
+         VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)) RETURNING expires_at",
     )
     .bind(hash(&code))
     .bind(created_by)
+    .bind(scopes)
+    .bind(token_id)
     .bind(format!("+{CODE_MINUTES} minutes"))
     .fetch_one(&mut *conn)
     .await?;
-    record(conn, "pairing_code_created", json!({"device": created_by})).await?;
+    record(
+        conn,
+        "pairing_code_created",
+        json!({"device": created_by, "scopes": scopes}),
+    )
+    .await?;
     let (head, tail) = code.split_at(CODE_LENGTH / 2);
     Ok((format!("{head}-{tail}"), expires_at))
 }
@@ -154,16 +184,89 @@ pub fn require_owner(identity: &Identity) -> Result<()> {
     identity.require("approve")
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeRequest {
+    scopes: Vec<String>,
+}
+
+// Whether a token still works: not revoked and not expired. Asked inside the write transaction,
+// so a token revoked while its request waited for the lock makes no code, and a code made by a
+// token that was revoked since pairs nothing.
+async fn token_works(conn: &mut SqliteConnection, id: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(concat!(
+        "SELECT EXISTS(SELECT 1 FROM tokens WHERE id = ? AND revoked = 0 \
+         AND (expires_at IS NULL OR expires_at > ",
+        now!(),
+        "))"
+    ))
+    .bind(id)
+    .fetch_one(conn)
+    .await
+}
+
+// A code without scopes pairs a full device, so only a token that holds every device scope may make
+// it. A code with scopes pairs a token with exactly those, and any owner token may make one for
+// scopes it holds itself: it can hand on what it has, never more. Agents make none.
+//
+// The body is read whatever its Content-Type says: empty means no scopes; anything else must be
+// `{"scopes": [...]}`, or the request is refused. A body that was not understood never makes a
+// full code.
 pub async fn create_code(
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
+    body: Bytes,
 ) -> Result<Json<Value>> {
-    require_owner(&identity)?;
+    if !identity.is_human() {
+        return Err(ApiError::forbidden());
+    }
+    let scopes = if body.is_empty() {
+        for scope in auth::DEVICE_SCOPES {
+            identity.require(scope)?;
+        }
+        None
+    } else {
+        // Only an object: serde would also read a struct from a positional array (`[["read"]]`).
+        let request = serde_json::from_slice::<Value>(&body)
+            .ok()
+            .filter(Value::is_object)
+            .and_then(|value| serde_json::from_value::<CodeRequest>(value).ok())
+            .ok_or_else(|| ApiError::bad("Send no body, or a JSON object with the scopes."))?;
+        let scopes = code_scopes(&request.scopes).ok_or_else(|| {
+            ApiError::bad("Ask for one or more of the scopes read, write, propose and approve.")
+        })?;
+        for scope in scopes.split(',') {
+            identity.require(scope)?;
+        }
+        Some(scopes)
+    };
     let _guard = state.writer.lock().await;
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
-    let (code, expires_at) = new_pairing_code(&mut tx, identity.device.as_deref()).await?;
+    if let Some(token) = &identity.token
+        && !token_works(&mut tx, token).await?
+    {
+        return Err(ApiError::unauthorized());
+    }
+    let (code, expires_at) = new_pairing_code(
+        &mut tx,
+        identity.device.as_deref(),
+        scopes.as_deref(),
+        identity.token.as_deref(),
+    )
+    .await?;
     tx.commit().await?;
-    Ok(Json(json!({"code": code, "expires_at": expires_at})))
+    let scopes = granted(scopes.as_deref());
+    Ok(Json(
+        json!({"code": code, "expires_at": expires_at, "scopes": scopes}),
+    ))
+}
+
+// The scopes a code pairs: the ones it was made with, or a full device's.
+fn granted(scopes: Option<&str>) -> Vec<&str> {
+    match scopes {
+        Some(scopes) => scopes.split(',').collect(),
+        None => auth::DEVICE_SCOPES.to_vec(),
+    }
 }
 
 pub async fn list(
@@ -241,16 +344,25 @@ pub async fn pair(
     }
     let _guard = state.writer.lock().await;
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
-    // The device that showed the code, or NULL for one from the command line.
-    let used: Option<(Option<String>,)> = sqlx::query_as(concat!(
+    // The device that showed the code, or NULL for one from the command line, and the scopes it
+    // pairs. Read and used up in one statement, so a code pairs once.
+    let used: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(concat!(
         "DELETE FROM pairing_codes WHERE code_hash = ? AND expires_at > ",
         now!(),
-        " RETURNING created_by"
+        " RETURNING created_by, scopes, token_id"
     ))
     .bind(&code_hash)
     .fetch_optional(&mut *tx)
     .await?;
-    let (code_from,) = used.ok_or_else(invalid_code)?;
+    let (code_from, code_scopes, made_by) = used.ok_or_else(invalid_code)?;
+    // The token that made the code was revoked or expired since: the code goes with it.
+    if let Some(made_by) = &made_by
+        && !token_works(&mut tx, made_by).await?
+    {
+        tx.commit().await?;
+        return Err(invalid_code());
+    }
+    let scopes = granted(code_scopes.as_deref());
     let device_id = uuid::Uuid::new_v4().to_string();
     let token = auth::new_token();
     sqlx::query("INSERT INTO devices(id, name) VALUES (?, ?)")
@@ -266,19 +378,20 @@ pub async fn pair(
     .bind(auth::OWNER)
     .bind(&name)
     .bind(hash(&token))
-    .bind(auth::DEVICE_SCOPES.join(","))
+    .bind(scopes.join(","))
     .bind(&device_id)
     .execute(&mut *tx)
     .await?;
     record(
         &mut tx,
         "device_paired",
-        json!({"device": device_id, "name": name, "code_from": code_from}),
+        json!({"device": device_id, "name": name, "code_from": code_from, "scopes": scopes}),
     )
     .await?;
     tx.commit().await?;
     Ok(Json(json!({
         "token": token,
         "device": {"id": device_id, "name": name},
+        "scopes": scopes,
     })))
 }
